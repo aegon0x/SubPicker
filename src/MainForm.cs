@@ -163,16 +163,7 @@ namespace SubPicker
             tabs.Changed += () => ShowPage(tabs.Value);
             var right = new FlowLayoutPanel { Dock = DockStyle.Right, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Padding = new Padding(0, Th.Px(2), 0, 0) };
             right.Controls.Add(Th.Btn("⚙  Settings", (s, e) => OpenSettings()));
-            var openMenu = new DarkMenu();
-            openMenu.Add("Folder…", PickFolder);
-            openMenu.Add("MKS file…", () =>
-            {
-                var f = Ask.File(this, "Open an MKS file", "Matroska subtitles (MKS)|*.mks|All files|*.*");
-                if (f != null) OpenMks(f);
-            });
-            Button openBtn = null;
-            openBtn = Th.Btn("Open…", (s, e) => openMenu.Show(openBtn, new Point(0, openBtn.Height)));
-            right.Controls.Add(openBtn);
+            right.Controls.Add(Th.Btn("Open folder / MKS…", (s, e) => OpenFolderOrMks()));
             right.Controls.Add(Th.Btn("From MKV…", (s, e) => ExtractFromMkv(null)));
             folderLbl = Th.Lbl("", Th.Muted);
             folderLbl.AutoSize = false; folderLbl.AutoEllipsis = true; folderLbl.Height = Th.Px(20);
@@ -965,6 +956,29 @@ namespace SubPicker
         }
 
         // ================================================================ data
+        /// One window for both: pick an .mks file -> that MKS; or go into a folder and press Open
+        /// ("Select this folder" in the name box) -> that folder.
+        void OpenFolderOrMks()
+        {
+            const string pickFolder = "Select this folder";
+            using (var f = new OpenFileDialog
+            {
+                Title = "Open a subtitle folder or an MKS file",
+                Filter = "Folder or MKS file|*.mks|All files|*.*",
+                CheckFileExists = false, ValidateNames = false, FileName = pickFolder,
+                InitialDirectory = folder != "" && Directory.Exists(folder) ? folder : "",
+            })
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                string p = Tools.LongName(f.FileName);
+                if (File.Exists(p) && Core.HasExt(p, new[] { ".mks" })) { OpenMks(p); return; }
+                if (File.Exists(p) && Core.HasExt(p, Core.MkvExts)) { ExtractFromMkv(p); return; }
+                if (File.Exists(p) && Core.HasExt(p, Core.SubExts)) { LoadFolder(Path.GetDirectoryName(p), false, new[] { p }); ShowPage("pick"); return; }
+                string d = Directory.Exists(p) ? p : Path.GetDirectoryName(p);
+                if (d != null && Directory.Exists(d)) { LoadFolder(d); ShowPage("pick"); }
+            }
+        }
+
         void PickFolder()
         {
             var d = Ask.Folder(this, "Subtitle folder", folder != "" ? folder : Environment.CurrentDirectory);
