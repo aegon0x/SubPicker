@@ -773,6 +773,25 @@ namespace SubPicker
             return null;
         }
 
+        static readonly Regex ProgressLineRe = new Regex(@"^\s*\d+\s*/\s*\d+\s*\[|^\s*\d+%\|", RegexOptions.Compiled);
+
+        /// One output line of alass / ffsubsync / batchsync.py, shown in the log as it arrives
+        /// (progress bars skipped, full paths cut to file names). Returns the shown text, or null.
+        string LiveLine(LogBox log, string line, string indent)
+        {
+            if (line == null) return null;
+            string l = line.TrimEnd();
+            if (l.Trim() == "" || ProgressLineRe.IsMatch(l)) return null;
+            l = Regex.Replace(l, @"\s+\S+\.py:\d+\s*$", "");                                   // ffsubsync's "file.py:123" suffix
+            l = Regex.Replace(l, @"[A-Za-z]:\\[^'""]+", m => Path.GetFileName(m.Value.TrimEnd()));
+            l = l.Trim();
+            if (l == "") return null;
+            bool err = Regex.IsMatch(l, @"\berror\b|failed|Traceback", RegexOptions.IgnoreCase);
+            bool good = l.StartsWith("shifted block") || l.Contains("offset seconds") || l.StartsWith("Processed");
+            log.Write(indent + l, err ? "err" : good ? "ok" : null);
+            return l;
+        }
+
         void SyncRun(List<Track> jobs, string reff, string tool, string method, string outDir, LogBox log, Bar pb, Action finished)
         {
             var results = new Dictionary<string, string>();
@@ -810,10 +829,8 @@ namespace SubPicker
                             if (!path.Split(';').Any(x => string.Equals(x.Trim().TrimEnd('\\'), td.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
                                 Environment.SetEnvironmentVariable("PATH", td + ";" + path);
                         }
-                        var p = Tools.Run(Tools.PythonCmd(), new[] { bs, "--use", tool, reff, tin, tout });
-                        foreach (var line in (p.stdout + "\n" + p.stderr).Split('\n'))
-                            if (line.Trim() != "" && !Regex.IsMatch(line, @"\d+ / \d+ \[|^\s*$"))
-                                log.Write("  " + line.Trim(), line.Contains("rror") ? "err" : null);
+                        // -u: Python prints each line as it happens (otherwise everything arrives at the end)
+                        Tools.RunLines(Tools.PythonCmd(), new[] { "-u", bs, "--use", tool, reff, tin, tout }, line => LiveLine(log, line, "  "));
                         foreach (var kv in names)
                         {
                             string o = Path.Combine(tout, kv.Key);
@@ -840,19 +857,27 @@ namespace SubPicker
                         var t = jobs[n - 1];
                         string dst = Path.Combine(outDir, t.Sub.Name);
                         var args = tool == "alass" ? new[] { reff, t.Src, dst } : new[] { reff, "-i", t.Src, "-o", dst };
-                        log.Write($"[{n}/{jobs.Count}] {t.Sub.Name}");
-                        var p = Tools.Run(exe, args);
-                        if (p.code == 0 && File.Exists(dst) && new FileInfo(dst).Length > 0) { results[t.PathKey] = dst; log.Write("    ok", "ok"); }
-                        else
-                        {
-                            var msg = (p.stderr.Trim() != "" ? p.stderr : p.stdout).Trim().Split('\n');
-                            log.Write("    failed: " + (msg.Length > 0 && msg[msg.Length - 1].Trim() != "" ? msg[msg.Length - 1].Trim() : $"exit code {p.code}"), "err");
-                        }
+                        log.Write($"[{n}/{jobs.Count}] {t.Sub.Name}", "head");
+                        string last = "";
+                        int code = Tools.RunLines(exe, args, line => { var l = LiveLine(log, line, "    "); if (l != null) last = l; });   // live
+                        if (code == 0 && File.Exists(dst) && new FileInfo(dst).Length > 0)
+                        { results[t.PathKey] = dst; log.Write("    ok  ·  " + Core.ShiftSummary(t.Src, dst), "ok"); }
+                        else log.Write("    failed: " + (last != "" ? last : $"exit code {code}"), "err");
                         double pct = n * 100.0 / jobs.Count;
                         Ui(() => pb.Value = pct);
                     }
                 }
                 log.Write($"Synced {results.Count} of {jobs.Count} track(s).", results.Count > 0 ? "ok" : "err");
+                if (results.Count > 0)
+                {
+                    log.Write("");
+                    log.Write("How much each subtitle was moved:", "head");
+                    foreach (var t in jobs)
+                        if (results.TryGetValue(t.PathKey, out var dst))
+                            log.Write($"  {t.Lang,-10} {Core.ShiftSummary(t.Src, dst)}   ·  {t.Sub.Name}");
+                    foreach (var t in jobs.Where(t => !results.ContainsKey(t.PathKey)))
+                        log.Write($"  {t.Lang,-10} not synced   ·  {t.Sub.Name}", "err");
+                }
             }
             catch (Exception ex) { log.Write("Failed: " + ex.Message, "err"); }
             finally

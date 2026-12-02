@@ -459,6 +459,50 @@ namespace SubPicker
             return $"{stem}_{k}{ext}";
         }
 
+        static readonly Regex CueStartRe = new Regex(@"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{3})\s*-->", RegexOptions.Compiled);
+
+        /// Start time (ms) of every cue in an .srt / .vtt file.
+        public static List<long> CueStarts(string path)
+        {
+            var outp = new List<long>();
+            try
+            {
+                foreach (Match m in CueStartRe.Matches(ReadText(path)))
+                {
+                    long h = m.Groups[1].Success ? long.Parse(m.Groups[1].Value) : 0;
+                    outp.Add(((h * 60 + long.Parse(m.Groups[2].Value)) * 60 + long.Parse(m.Groups[3].Value)) * 1000 + long.Parse(m.Groups[4].Value));
+                }
+            }
+            catch { }
+            return outp;
+        }
+
+        public static string FmtShift(long ms)
+        {
+            string sign = ms < 0 ? "-" : "+";
+            long a = Math.Abs(ms);
+            return a >= 60000 ? $"{sign}{a / 60000}:{a % 60000 / 1000.0:00.000} min" : $"{sign}{a / 1000.0:0.000} s";
+        }
+
+        /// How a sync moved a subtitle: compares the cue times of the original and the synced copy.
+        /// "-9.998 s" · "split into 3 parts: …" · "-10.420 s at the start → -12.105 s at the end (speed changed)"
+        public static string ShiftSummary(string original, string synced)
+        {
+            var a = CueStarts(original); var b = CueStarts(synced);
+            if (a.Count == 0 || a.Count != b.Count) return "shift unknown";
+            var d = a.Zip(b, (x, y) => y - x).ToList();
+            var parts = new List<(long shift, int count)>();
+            foreach (var x in d)
+            {
+                if (parts.Count > 0 && Math.Abs(x - parts[parts.Count - 1].shift) <= 15) parts[parts.Count - 1] = (parts[parts.Count - 1].shift, parts[parts.Count - 1].count + 1);
+                else parts.Add((x, 1));
+            }
+            if (parts.Count == 1) return parts[0].shift == 0 ? "no change" : FmtShift(parts[0].shift);
+            if (parts.Count <= 6)
+                return $"split into {parts.Count} parts: " + string.Join("  ·  ", parts.Select(p => $"{FmtShift(p.shift)} ({p.count:N0} lines)"));
+            return $"{FmtShift(d[0])} at the start → {FmtShift(d[d.Count - 1])} at the end (speed changed)";
+        }
+
         public static double Median(IList<int> xs)
         {
             if (xs.Count == 0) return 1;
