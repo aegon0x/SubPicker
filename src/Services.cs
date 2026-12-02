@@ -279,9 +279,62 @@ namespace SubPicker
             return sb.ToString();
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int GetShortPathName(string path, StringBuilder sb, int size);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int GetLongPathName(string path, StringBuilder sb, int size);
+
+        /// "C:\COMPRE~1\HOUSEO~1.SRT" -> the real long name (Windows hands out 8.3 names for very long paths).
+        public static string LongName(string p)
+        {
+            if (string.IsNullOrEmpty(p) || p.IndexOf('~') < 0) return p;
+            try
+            {
+                var sb = new StringBuilder(32768);
+                int n = GetLongPathName(p, sb, sb.Capacity);
+                return n > 0 && n < sb.Capacity ? sb.ToString() : p;
+            }
+            catch { return p; }
+        }
+
+        /// A path too long for other programs -> its 8.3 short form (for files that do not exist yet: the folder is shortened).
+        public static string ShortPath(string p)
+        {
+            if (string.IsNullOrEmpty(p) || p.Length < 240 || p.StartsWith(@"\\?\")) return p;
+            try
+            {
+                string Short(string x)
+                {
+                    var sb = new StringBuilder(32768);
+                    int n = GetShortPathName(x, sb, sb.Capacity);
+                    return n > 0 && n < sb.Capacity ? sb.ToString() : null;
+                }
+                bool trail = p.EndsWith("\\");
+                string q = p.TrimEnd('\\');
+                string s = File.Exists(q) || Directory.Exists(q) ? Short(q) : null;
+                if (s == null)
+                {
+                    string dir = System.IO.Path.GetDirectoryName(q);
+                    string sd = dir != null && Directory.Exists(dir) ? Short(dir) : null;
+                    if (sd != null) s = System.IO.Path.Combine(sd, System.IO.Path.GetFileName(q));
+                }
+                return s == null ? p : s + (trail ? "\\" : "");
+            }
+            catch { return p; }
+        }
+
+        static readonly Regex PathArgRe = new Regex(@"^(@|-o|\d+:)?([A-Za-z]:\\.*)$");
+        /// A command-line argument that is (or ends in) a long path -> the same argument with a short path.
+        public static string ShortArg(string a)
+        {
+            if (a == null || a.Length < 240) return a;
+            var m = PathArgRe.Match(a);
+            return m.Success ? m.Groups[1].Value + ShortPath(m.Groups[2].Value) : a;
+        }
+
         public static ProcessStartInfo Psi(string exe, IEnumerable<string> args)
         {
-            var psi = new ProcessStartInfo(exe, string.Join(" ", args.Select(QuoteArg)))
+            var psi = new ProcessStartInfo(ShortPath(exe), string.Join(" ", args.Select(ShortArg).Select(QuoteArg)))
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,

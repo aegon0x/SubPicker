@@ -527,6 +527,55 @@ namespace SubPicker
             d.Show(this);
         }
 
+        static readonly Dictionary<string, string> SubCodecExt = new Dictionary<string, string> {
+            { "S_TEXT/UTF8", ".srt" }, { "S_TEXT/ASCII", ".srt" }, { "S_TEXT/ASS", ".ass" },
+            { "S_TEXT/SSA", ".ssa" }, { "S_TEXT/WEBVTT", ".vtt" }, { "S_HDMV/PGS", ".sup" } };
+
+        /// .mks files in an opened folder: every subtitle track is extracted once into a folder named after
+        /// the .mks (next to it), so the tracks show up on Pick subtitles with the other files.
+        void ExtractMksIn(string dir)
+        {
+            List<string> mks;
+            try { mks = Directory.GetFiles(dir, "*.mks", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal).ToList(); }
+            catch { return; }
+            if (mks.Count == 0) return;
+            string merge = null, extract = null;
+            foreach (var mk in mks)
+            {
+                string stem = Path.GetFileNameWithoutExtension(mk);
+                string outDir = Path.Combine(Path.GetDirectoryName(mk), stem);
+                if (File.Exists(outDir)) outDir += " Subs";
+                if (Directory.Exists(outDir) && Core.ListSubs(outDir).Count > 0) continue;          // done before
+                if (merge == null) { (merge, extract) = MkvTools(); if (merge == null) return; }
+                status.Text = "Extracting subtitle tracks from " + Path.GetFileName(mk) + " …";
+                status.Refresh();
+                try
+                {
+                    var info = Json.Parse(Tools.Run(merge, new[] { "-J", mk }).stdout) as Dictionary<string, object>;
+                    var tracks = ((info != null && info.TryGetValue("tracks", out var tv) ? tv : null) as System.Collections.IEnumerable ?? new object[0])
+                                 .OfType<Dictionary<string, object>>().Where(t => (t.TryGetValue("type", out var ty) ? ty as string : "") == "subtitles");
+                    var specs = new List<string>();
+                    foreach (var t in tracks)
+                    {
+                        var pr = t.TryGetValue("properties", out var pv) ? pv as Dictionary<string, object> ?? new Dictionary<string, object>() : new Dictionary<string, object>();
+                        string P(string k) => pr.TryGetValue(k, out var v) && v != null ? Convert.ToString(v) : "";
+                        bool B(string k) => pr.TryGetValue(k, out var v) && v is bool bb && bb;
+                        if (!SubCodecExt.TryGetValue(P("codec_id"), out var ext)) continue;
+                        string lang = P("language_ietf") != "" ? P("language_ietf") : P("language") != "" ? P("language") : "und";
+                        string fl = (B("flag_hearing_impaired") ? "[sdh]" : "") + (B("forced_track") ? "[forced]" : "");
+                        string id = Convert.ToString(t["id"]);
+                        specs.Add($"{id}:" + Core.UniquePath(Path.Combine(outDir, $"{stem}_track{id}_[{lang}]{fl}{ext}")));
+                    }
+                    if (specs.Count == 0) continue;
+                    Directory.CreateDirectory(outDir);
+                    var r = Tools.Run(extract, new[] { mk, "tracks" }.Concat(specs).ToList());
+                    if (r.code > 1) Ask.Warn(this, $"mkvextract could not extract all tracks from:\n{mk}\n\n{(r.stdout + r.stderr).Trim()}");
+                }
+                catch (Exception ex) { Ask.Warn(this, $"Could not read {Path.GetFileName(mk)}:\n{ex.Message}"); }
+            }
+            status.Text = "";
+        }
+
         /// Run a command in the background with a progress window.
         void RunTask(string title, string exe, List<string> args, Action<bool> onDone)
         {
@@ -871,7 +920,7 @@ namespace SubPicker
                     }
                 }
                 string opt = Path.Combine(tmp, "options.json");
-                File.WriteAllText(opt, "[" + string.Join(", ", MkvArgs(tracks, outp, tagFiles).Select(Json.Quote)) + "]", new System.Text.UTF8Encoding(false));
+                File.WriteAllText(opt, "[" + string.Join(", ", MkvArgs(tracks, outp, tagFiles).Select(Tools.ShortArg).Select(Json.Quote)) + "]", new System.Text.UTF8Encoding(false));
                 Cursor = Cursors.WaitCursor;
                 p = Tools.Run(exe, new[] { "--output-charset", "UTF-8", "@" + opt });
             }

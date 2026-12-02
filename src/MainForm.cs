@@ -141,6 +141,7 @@ namespace SubPicker
             {
                 EnableDrop(this);
                 if (string.IsNullOrEmpty(startFolder)) return;
+                startFolder = Tools.LongName(startFolder);
                 if (Directory.Exists(startFolder)) { LoadFolder(startFolder); ShowPage("pick"); }
                 else if (File.Exists(startFolder) && Core.HasExt(startFolder, Core.MkvExts)) ExtractFromMkv(startFolder);
                 else if (File.Exists(startFolder) && Core.HasExt(startFolder, Core.SubExts))
@@ -173,6 +174,7 @@ namespace SubPicker
             hdr.Controls.Add(title);
             hdrPanel = hdr; hdrRight = right;
             hdr.Resize += (s, e) => FitFolderLabel();
+            tabs.SizeChanged += (s, e) => FitFolderLabel();          // "Track order · 42" makes the tabs wider
 
             status = new Label { Dock = DockStyle.Bottom, Height = Th.Px(28), ForeColor = Th.Muted, Padding = new Padding(Th.Px(18), Th.Px(4), Th.Px(18), Th.Px(6)), UseMnemonic = false, AutoEllipsis = true };
             var export = BuildExport();
@@ -1013,7 +1015,8 @@ namespace SubPicker
         public void LoadFolder(string dir, bool keep = false, ICollection<string> newly = null, bool downloaded = false)
         {
             if (!keep) loadedFromDownload = downloaded;
-            dir = Path.GetFullPath(dir).TrimEnd('\\');
+            dir = Path.GetFullPath(Tools.LongName(dir)).TrimEnd('\\');
+            if (!keep) ExtractMksIn(dir);                     // .mks files in the folder -> their subtitle tracks
             MergeTagsDir();
             var paths = Core.ListSubs(dir);
             if (paths.Count == 0) { Ask.Warn(this, $"No subtitle files found in:\n{dir}"); return; }
@@ -1428,7 +1431,16 @@ namespace SubPicker
             c.DragEnter += (s, e) => e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             c.DragDrop += (s, e) =>
             {
-                if (e.Data.GetData(DataFormats.FileDrop) is string[] files) BeginInvoke(new Action(() => OnDrop(files)));
+                if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+                {
+                    files = files.Select(Tools.LongName).ToArray();
+                    // keep a copy of dropped subtitles now: files dragged out of an archive window are deleted right after the drop
+                    dropCache.Clear();
+                    foreach (var f in files)
+                        try { if (Core.HasExt(f, Core.SubExts) && File.Exists(f) && new FileInfo(f).Length < 50_000_000) dropCache[f] = File.ReadAllBytes(f); }
+                        catch { }
+                    BeginInvoke(new Action(() => OnDrop(files)));
+                }
             };
             foreach (Control k in c.Controls) EnableDrop(k);
         }
@@ -1458,27 +1470,40 @@ namespace SubPicker
             if (subsIn.Count == 0 && mkvs.Count == 0) status.Text = "Nothing to add - drop .srt / .ass / .ssa / .vtt / .sup files, a folder or an MKV.";
         }
 
+        readonly Dictionary<string, byte[]> dropCache = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+
         void AddFiles(List<string> files)
         {
             if (folder == "") { Ask.Info(this, "Open or download a subtitle folder first."); return; }
             if (files == null)
-                using (var f = new OpenFileDialog { Title = "Add subtitle files", Multiselect = true, Filter = "Subtitles|*.srt;*.ass;*.ssa;*.vtt;*.sup|All files|*.*" })
+                using (var f = new OpenFileDialog { Title = "Add subtitle files", Multiselect = true,
+                                                    Filter = "Subtitles and Matroska|*.srt;*.ass;*.ssa;*.vtt;*.sup;*.mks;*.mkv|All files|*.*" })
                 {
                     if (f.ShowDialog(this) != DialogResult.OK) return;
-                    files = f.FileNames.ToList();
+                    files = f.FileNames.Select(Tools.LongName).ToList();
+                    foreach (var m in files.Where(x => Core.HasExt(x, Core.MkvExts)).ToList()) { files.Remove(m); ExtractFromMkv(m); }
+                    if (files.Count == 0) return;
                 }
             var added = new List<string>();
+            var missing = new List<string>();
             foreach (var f in files)
             {
                 string dst = Path.Combine(folder, Path.GetFileName(f));
-                if (!string.Equals(Path.GetFullPath(f), dst, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    dst = Core.UniquePath(dst);
-                    File.Copy(f, dst);
+                    if (!string.Equals(Path.GetFullPath(f), dst, StringComparison.OrdinalIgnoreCase))
+                    {
+                        dst = Core.UniquePath(dst);
+                        if (File.Exists(f)) File.Copy(f, dst);
+                        else if (dropCache.TryGetValue(f, out var bytes)) File.WriteAllBytes(dst, bytes);
+                        else { missing.Add(f); continue; }
+                    }
+                    added.Add(dst);
                 }
-                added.Add(dst);
+                catch (Exception ex) { missing.Add(f + "\n    " + ex.Message); }
             }
-            LoadFolder(folder, true, added);
+            if (missing.Count > 0) Ask.Warn(this, "These files could not be added (no longer there):\n\n" + string.Join("\n", missing.Take(8)));
+            if (added.Count > 0) LoadFolder(folder, true, added);
         }
     }
 
