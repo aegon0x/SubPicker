@@ -191,6 +191,8 @@ Correct subtitle timing before exporting.
 - **Tools.** [alass](https://github.com/kaegi/alass) or [ffsubsync](https://github.com/smacke/ffsubsync).
 - **Automatic fallback.** If the reference is something alass can't read, SubPicker switches to ffsubsync for that run and explains why in the log. This covers raw DTS / DTS-HD MA / TrueHD streams, which have no stored duration, WebVTT subtitles, and files without an audio track.
 - **Run mode.** *Batch sync* runs all tracks in one pass through `batchSync.py`. *Single file* syncs each track separately and shows its result.
+- **Live log.** The output of alass, ffsubsync or batchSync.py is shown line by line while it runs (for example *shifted block of 2134 subtitles … by -0:00:09.998*).
+- **Shift summary.** When the sync is done, SubPicker compares every synced copy with its original and lists how much each subtitle was moved, e.g. `-9.998 s`, `split into 3 parts: …` or `-10.420 s at the start → -12.105 s at the end (speed changed)`.
 - **Track selection.** The **SYNC** column decides which tracks are synced. Selecting rows never changes it.
 - **Safe by design.** Synced copies are written to a `Synced` folder, and the originals are never modified. Synced tracks are marked **⟳** in teal, and *Undo sync* goes back to the original.
 - **PGS** image subtitles are skipped automatically. Use the **DELAY** column to shift them instead.
