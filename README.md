@@ -86,7 +86,7 @@ All subtitles in the current folder, grouped by language, with one row per file.
 - **Status at a glance.** Languages missing from the primary provider are shown in **orange**. Available files are shown in **green**.
 - **Filters.** Show *All languages*, only languages *Missing from primary*, or only those *in primary*.
 - **List order.** *Missing first*, or *MKV order* (English first, then A–Z).
-- **Selection tools.** *Auto-select by priority* picks the best file for every language. *Select none* clears the selection. *Expand* / *Collapse* open or close all languages. Click a file to tick it, or tick the box on a language row to select every file in it.
+- **Selection tools.** *Auto-select by priority* picks the best file for every language. Forced subtitles are only pre-selected for English; forced tracks in other languages stay unticked until you choose them. *Select none* clears the selection. *Expand* / *Collapse* open or close all languages. Click a file to tick it, or tick the box on a language row to select every file in it.
 - **Automatic SDH and forced detection.** Detection reads the subtitle text, not just the file name. Files detected this way are marked **auto**.
   - **SDH** is recognized by checking the whole file for sound descriptions such as `[door slams]` or `(sighs)` and speaker labels such as `JOHN:`. A file counts as SDH when at least 8 % of its lines (and at least 20 lines) have them. Music notes, Japanese furigana readings such as `芥子(けし)` and translated on-screen signs are not counted.
   - **Forced** tracks are recognized by their low line count: under 20 % of the median for that folder.
