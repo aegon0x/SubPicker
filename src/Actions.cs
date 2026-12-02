@@ -538,19 +538,61 @@ namespace SubPicker
             List<string> mks;
             try { mks = Directory.GetFiles(dir, "*.mks", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal).ToList(); }
             catch { return; }
-            if (mks.Count == 0) return;
-            string merge = null, extract = null;
-            foreach (var mk in mks)
+            ExtractMks(mks);
+        }
+
+        /// Folder the subtitle tracks of an .mks are extracted to: "<name>" next to the file.
+        static string MksOutDir(string mk)
+        {
+            string outDir = Path.Combine(Path.GetDirectoryName(mk), Path.GetFileNameWithoutExtension(mk));
+            return File.Exists(outDir) ? outDir + " Subs" : outDir;
+        }
+
+        /// Open one .mks: its subtitle tracks are extracted (once) and only those are opened.
+        void OpenMks(string mk)
+        {
+            mk = Path.GetFullPath(Tools.LongName(mk));
+            ExtractMks(new List<string> { mk });
+            string outDir = MksOutDir(mk);
+            if (Directory.Exists(outDir) && Core.ListSubs(outDir).Count > 0) { LoadFolder(outDir); ShowPage("pick"); }
+        }
+
+        /// Runs work in the background while a small window shows what is happening (text + moving bar).
+        void WithProgress(string title, Action<Action<string>> work)
+        {
+            var d = new Dlg(this, title, 620, 240) { ControlBox = false };
+            var lbl = new Label { Dock = DockStyle.Top, Height = Th.Px(30), ForeColor = Th.Fg, Font = Th.Base, AutoEllipsis = true, UseMnemonic = false };
+            var bar = new Bar { Dock = DockStyle.Top, Busy = true };
+            d.Body.Controls.Add(bar);
+            d.Body.Controls.Add(lbl);
+            bool done = false;
+            d.FormClosing += (s, e) => { if (!done) e.Cancel = true; };
+            d.Shown += (s, e) => Task.Run(() =>
             {
-                string stem = Path.GetFileNameWithoutExtension(mk);
-                string outDir = Path.Combine(Path.GetDirectoryName(mk), stem);
-                if (File.Exists(outDir)) outDir += " Subs";
-                if (Directory.Exists(outDir) && Core.ListSubs(outDir).Count > 0) continue;          // done before
-                if (merge == null) { (merge, extract) = MkvTools(); if (merge == null) return; }
-                status.Text = "Extracting subtitle tracks from " + Path.GetFileName(mk) + " …";
-                status.Refresh();
-                try
+                try { work(t => Ui(() => lbl.Text = t)); }
+                finally { Ui(() => { done = true; d.Close(); }); }
+            });
+            d.ShowDialog(this);
+            d.Dispose();
+        }
+
+        void ExtractMks(List<string> all)
+        {
+            var mks = all.Where(mk => !(Directory.Exists(MksOutDir(mk)) && Core.ListSubs(MksOutDir(mk)).Count > 0)).ToList();   // not done before
+            if (mks.Count == 0) return;
+            var (merge, extract) = MkvTools();
+            if (merge == null) return;
+            var problems = new List<string>();
+            WithProgress("Extracting subtitle tracks", show =>
+            {
+                for (int i = 0; i < mks.Count; i++)
                 {
+                    string mk = mks[i];
+                    show((mks.Count > 1 ? $"{i + 1} / {mks.Count}   " : "") + Path.GetFileName(mk));
+                    string stem = Path.GetFileNameWithoutExtension(mk);
+                    string outDir = MksOutDir(mk);
+                    try
+                    {
                     var info = Json.Parse(Tools.Run(merge, new[] { "-J", mk }).stdout) as Dictionary<string, object>;
                     var tracks = ((info != null && info.TryGetValue("tracks", out var tv) ? tv : null) as System.Collections.IEnumerable ?? new object[0])
                                  .OfType<Dictionary<string, object>>().Where(t => (t.TryGetValue("type", out var ty) ? ty as string : "") == "subtitles");
@@ -566,14 +608,15 @@ namespace SubPicker
                         string id = Convert.ToString(t["id"]);
                         specs.Add($"{id}:" + Core.UniquePath(Path.Combine(outDir, $"{stem}_track{id}_[{lang}]{fl}{ext}")));
                     }
-                    if (specs.Count == 0) continue;
+                    if (specs.Count == 0) { problems.Add($"{Path.GetFileName(mk)}: no subtitle tracks"); continue; }
                     Directory.CreateDirectory(outDir);
                     var r = Tools.Run(extract, new[] { mk, "tracks" }.Concat(specs).ToList());
-                    if (r.code > 1) Ask.Warn(this, $"mkvextract could not extract all tracks from:\n{mk}\n\n{(r.stdout + r.stderr).Trim()}");
+                    if (r.code > 1) problems.Add($"{Path.GetFileName(mk)}: mkvextract failed\n{(r.stdout + r.stderr).Trim()}");
                 }
-                catch (Exception ex) { Ask.Warn(this, $"Could not read {Path.GetFileName(mk)}:\n{ex.Message}"); }
-            }
-            status.Text = "";
+                catch (Exception ex) { problems.Add($"{Path.GetFileName(mk)}: {ex.Message}"); }
+                }
+            });
+            if (problems.Count > 0) Ask.Warn(this, string.Join("\n\n", problems.Take(6)));
         }
 
         /// Run a command in the background with a progress window.

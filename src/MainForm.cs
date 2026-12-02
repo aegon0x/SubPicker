@@ -143,6 +143,7 @@ namespace SubPicker
                 if (string.IsNullOrEmpty(startFolder)) return;
                 startFolder = Tools.LongName(startFolder);
                 if (Directory.Exists(startFolder)) { LoadFolder(startFolder); ShowPage("pick"); }
+                else if (File.Exists(startFolder) && Core.HasExt(startFolder, new[] { ".mks" })) OpenMks(startFolder);
                 else if (File.Exists(startFolder) && Core.HasExt(startFolder, Core.MkvExts)) ExtractFromMkv(startFolder);
                 else if (File.Exists(startFolder) && Core.HasExt(startFolder, Core.SubExts))
                 { LoadFolder(Path.GetDirectoryName(startFolder), false, new[] { startFolder }); ShowPage("pick"); }
@@ -162,7 +163,16 @@ namespace SubPicker
             tabs.Changed += () => ShowPage(tabs.Value);
             var right = new FlowLayoutPanel { Dock = DockStyle.Right, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Padding = new Padding(0, Th.Px(2), 0, 0) };
             right.Controls.Add(Th.Btn("⚙  Settings", (s, e) => OpenSettings()));
-            right.Controls.Add(Th.Btn("Open folder…", (s, e) => PickFolder()));
+            var openMenu = new DarkMenu();
+            openMenu.Add("Folder…", PickFolder);
+            openMenu.Add("MKS file…", () =>
+            {
+                var f = Ask.File(this, "Open an MKS file", "Matroska subtitles (MKS)|*.mks|All files|*.*");
+                if (f != null) OpenMks(f);
+            });
+            Button openBtn = null;
+            openBtn = Th.Btn("Open…", (s, e) => openMenu.Show(openBtn, new Point(0, openBtn.Height)));
+            right.Controls.Add(openBtn);
             right.Controls.Add(Th.Btn("From MKV…", (s, e) => ExtractFromMkv(null)));
             folderLbl = Th.Lbl("", Th.Muted);
             folderLbl.AutoSize = false; folderLbl.AutoEllipsis = true; folderLbl.Height = Th.Px(20);
@@ -1457,6 +1467,8 @@ namespace SubPicker
             if (folder == "")
             {
                 if (dirs.Count > 0) { LoadFolder(dirs[0]); ShowPage("pick"); return; }
+                var mks = mkvs.FirstOrDefault(m => Core.HasExt(m, new[] { ".mks" }));
+                if (mks != null && subsIn.Count == 0) { OpenMks(mks); return; }
                 if (subsIn.Count > 0) { LoadFolder(Path.GetDirectoryName(subsIn[0]), false, subsIn); ShowPage("pick"); return; }
             }
             foreach (var d in dirs)

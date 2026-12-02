@@ -57,7 +57,7 @@ SubPicker handles this in one place:
 
 ## Workflow
 
-1. **Get the subtitles.** Search your subtitle site on the **Download** page, open a folder with **Open folder…**, or extract tracks with **From MKV…**. You can also drag files, folders or an MKV onto the window.
+1. **Get the subtitles.** Search your subtitle site on the **Download** page, open a folder or an MKS file with **Open…**, or extract tracks with **From MKV…**. You can also drag files, folders or an MKV onto the window.
 2. **Choose the tracks.** On **Pick subtitles**, set your provider priority and select the files you want. **Auto-select by priority** does this in one click.
 3. **Review the result.** On **Track order**, check the order, language codes, names, flags, delays and Source tags, and edit anything directly in the table.
 4. **Sync if needed.** Open **Sync…**, choose a reference, and sync the ticked tracks.
@@ -92,7 +92,7 @@ All subtitles in the current folder, grouped by language, with one row per file.
   - **Forced** tracks are recognized by their low line count: under 20 % of the median for that folder.
   - For **PGS** (`.sup`) image subtitles, the forced flag stored inside the file is read.
 - **More sources.** Use *Add subtitle files…*, *From MKV…*, or drag subtitle files (`.srt`, `.ass`, `.ssa`, `.vtt`, `.sup`), folders or an MKV onto the window.
-- **MKS files.** When an opened folder contains `.mks` files, their subtitle tracks are extracted automatically (once) into a folder named after each file and listed with the others.
+- **MKS files.** *Open… → MKS file…* (or dropping an `.mks` on the window) extracts that file's subtitle tracks into a folder named after it and opens only those. *Open… → Folder…* also extracts every `.mks` inside the folder and lists the tracks with the other files. Each MKS is extracted only once, with a progress window while it runs.
 - **Long paths.** Folders and files with paths longer than 260 characters work everywhere, including with MKVToolNix, 7-Zip, alass and ffsubsync.
 - **Quick access.** Double-click a file to open it in its default program.
 
