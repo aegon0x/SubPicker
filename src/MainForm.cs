@@ -93,6 +93,24 @@ namespace SubPicker
         // ---------------------------------------------------------------- widgets
         Seg tabs, fmtSeg;
         Label folderLbl, status, orderInfo;
+        Panel hdrPanel; FlowLayoutPanel hdrRight; string folderFull = "";
+
+        /// The folder path in the header only gets the space left between the tabs and the buttons:
+        /// it drops leading folders ("…\last\folders") and is cut with "…" rather than covering the tabs.
+        void FitFolderLabel()
+        {
+            if (hdrPanel == null || folderLbl == null) return;
+            int btns = hdrRight.Controls.OfType<Button>().Sum(b => b.Width + b.Margin.Horizontal);
+            int avail = hdrPanel.ClientSize.Width - hdrPanel.Padding.Right - tabs.Right - Th.Px(8) - btns - folderLbl.Margin.Horizontal;
+            avail = Math.Max(0, avail);
+            string txt = folderFull;
+            var segs = folderFull.Split('\\');
+            for (int k = segs.Length - 1; k >= 1 && TextRenderer.MeasureText(txt, folderLbl.Font).Width > avail; k--)
+                txt = "…\\" + string.Join("\\", segs.Skip(segs.Length - k));
+            folderLbl.Text = txt;
+            folderLbl.Width = Math.Min(TextRenderer.MeasureText(txt, folderLbl.Font).Width + Th.Px(4), avail);
+            folderLbl.Visible = avail >= Th.Px(40) && txt != "";
+        }
         Panel page0, page1, page2;
         Field outPath;
         Check numChk;
@@ -146,12 +164,15 @@ namespace SubPicker
             right.Controls.Add(Th.Btn("Open folder…", (s, e) => PickFolder()));
             right.Controls.Add(Th.Btn("From MKV…", (s, e) => ExtractFromMkv(null)));
             folderLbl = Th.Lbl("", Th.Muted);
+            folderLbl.AutoSize = false; folderLbl.AutoEllipsis = true; folderLbl.Height = Th.Px(20);
             folderLbl.Margin = new Padding(Th.Px(12), Th.Px(8), Th.Px(12), 0);
             right.Controls.Add(folderLbl);
             foreach (Control c in right.Controls) if (c is Button) c.Margin = new Padding(Th.Px(6), 0, 0, 0);
             hdr.Controls.Add(right);
             hdr.Controls.Add(tabs);
             hdr.Controls.Add(title);
+            hdrPanel = hdr; hdrRight = right;
+            hdr.Resize += (s, e) => FitFolderLabel();
 
             status = new Label { Dock = DockStyle.Bottom, Height = Th.Px(28), ForeColor = Th.Muted, Padding = new Padding(Th.Px(18), Th.Px(4), Th.Px(18), Th.Px(6)), UseMnemonic = false, AutoEllipsis = true };
             var export = BuildExport();
@@ -1002,8 +1023,8 @@ namespace SubPicker
             try
             {
                 folder = dir;
-                var segs = dir.Split('\\');
-                folderLbl.Text = dir.Length <= 48 || segs.Length <= 3 ? dir : "…\\" + string.Join("\\", segs.Skip(segs.Length - 2));
+                folderFull = dir;
+                FitFolderLabel();
                 subs = paths.Select(p => new Sub(p)).ToList();
                 var textCues = subs.Where(s => s.Cues > 0).Select(s => s.Cues).ToList();
                 double med = Core.Median(textCues);
@@ -1067,6 +1088,7 @@ namespace SubPicker
                 foreach (var s in items)
                 {
                     var key = (s.Tag, s.IsSdh, s.IsForced);
+                    if (s.IsForced && s.Base != "en") continue;            // forced subs: only English is ticked by default
                     if (s.Provider == best && seen.Add(key)) sel[s.Path] = true;
                 }
             }

@@ -77,7 +77,8 @@ namespace SubPicker
             {"es", new[]{ (new[]{"ES"},"Castilian"), (new[]{""},""), (new[]{"419"},"Latin American"), (new[]{"MX"},"Mexican") }},
             {"pt", new[]{ (new[]{"PT"},"European"), (new[]{""},""), (new[]{"BR"},"Brazilian") }},
             {"fr", new[]{ (new[]{"FR"},"Metropolitan"), (new[]{""},""), (new[]{"CA"},"Canadian"), (new[]{"BE"},"Belgian"), (new[]{"CH"},"Swiss") }},
-            {"zh", new[]{ (new[]{"Hans","CN","SG"},"Simplified"), (new[]{""},""), (new[]{"Hant","TW"},"Traditional"), (new[]{"HK"},"Traditional (Hong Kong)") }},
+            {"zh", new[]{ (new[]{"Hans","CN","Hans-CN"},"Simplified"), (new[]{"Hans-SG","SG"},"Singapore / Simplified"), (new[]{""},""),
+                          (new[]{"Hant"},"Traditional"), (new[]{"Hant-HK","HK"},"Hong Kong / Traditional"), (new[]{"Hant-TW","TW"},"Taiwan / Traditional") }},
             {"yue", new[]{ (new[]{"Hant","HK"},"Cantonese (Traditional)"), (new[]{""},"Cantonese"), (new[]{"Hans"},"Cantonese (Simplified)") }},
             {"de", new[]{ (new[]{"DE",""},""), (new[]{"AT"},"Austrian"), (new[]{"CH"},"Swiss") }},
             {"nl", new[]{ (new[]{"NL",""},""), (new[]{"BE"},"Flemish") }},
@@ -85,10 +86,32 @@ namespace SubPicker
         };
 
         public static readonly Regex TimeRe = new Regex(@"(?:\d+:)?\d{2}:\d{2}[,.]\d{3}\s*-->", RegexOptions.Compiled);
-        // Music notes are NOT counted: normal (non-SDH) subs mark song lyrics with them too.
-        public static readonly Regex SdhRe = new Regex(@"\[[^\]]{2,}\]|\([^)]{2,}\)|^\s*-?\s*[A-Z][A-Z0-9 .'\-]{1,25}:",
-            RegexOptions.Multiline | RegexOptions.Compiled);
-        public const double SdhThreshold = 0.05;   // >= 5% of cues with (sounds), [sounds] or NAME: -> SDH
+        // SDH markers, checked line by line over the whole file (music notes are NOT counted: normal subs mark lyrics too):
+        //  [sound] anywhere · (sound) at the start or end of a line · SPEAKER: in capitals at the start of a line.
+        // Furigana readings right after CJK text - 芥子(けし) - are removed first: they are not sound descriptions.
+        const string Cjk = @"㐀-鿿豈-﫿々〆ヶ぀-ヿｦ-ﾟー･・";
+        static readonly Regex FuriRe = new Regex(@"(?<=[" + Cjk + @"])[(（][" + Cjk + @"\s·]{1,20}[)）]", RegexOptions.Compiled);
+        static readonly Regex SdhSquareRe = new Regex(@"[\[［][^\]］]{2,}[\]］]", RegexOptions.Compiled);
+        static readonly Regex SdhParenRe = new Regex(@"^\s*[-‐-―]?\s*[(（][^)）]{2,}[)）]|[(（][^)）]{2,}[)）]\s*$", RegexOptions.Compiled);
+        static readonly Regex SpeakerRe = new Regex(@"^\s*[-‐-―]?\s*(\p{L}[\p{L}\p{N}]*(?:[ .'\-][\p{L}\p{N}]+){0,3})\s*[:：]", RegexOptions.Compiled);
+        // Measured on 1,070 real subtitles: SDH files score >= 9.7 %, normal ones <= 5.7 % (sign translations in CJK / Thai).
+        public const double SdhThreshold = 0.08;   // >= 8% of cues with SDH markers ...
+        public const int SdhMinCues = 20;          // ... and at least 20 such cues (short forced / signs files never count)
+
+        public static bool LooksSdh(string text)
+        {
+            foreach (var line in FuriRe.Replace(text, "").Split('\n'))
+            {
+                if (SdhSquareRe.IsMatch(line) || SdhParenRe.IsMatch(line)) return true;
+                var m = SpeakerRe.Match(line);
+                if (m.Success)
+                {
+                    var letters = m.Groups[1].Value.Where(char.IsLetter).ToList();
+                    if (letters.Count >= 2 && letters.All(char.IsUpper)) return true;
+                }
+            }
+            return false;
+        }
         public const double ForcedRatio = 0.20;    // < 20% of the folder's median cue count -> forced
         public static readonly Regex LangTagRe = new Regex(@"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$", RegexOptions.Compiled);
         public static readonly HashSet<string> SkipDirs = new HashSet<string> { "selected", "synced" };
@@ -324,11 +347,11 @@ namespace SubPicker
                     string rest = block.Substring(m.Index + m.Length);
                     int nl = rest.IndexOf('\n');
                     string body = nl >= 0 ? rest.Substring(nl + 1) : "";
-                    texts.Add(Regex.Replace(body, @"<[^>]+>", ""));
+                    texts.Add(Regex.Replace(body, @"<[^>]*>|\{\\[^}]*\}", ""));
                 }
             }
             int n = texts.Count;
-            return (n, n > 0 ? (double)texts.Count(t => SdhRe.IsMatch(t)) / n : 0);
+            return (n, n > 0 ? (double)texts.Count(LooksSdh) / n : 0);
         }
 
         /// Copy a subtitle file, moving every timestamp by ms milliseconds.
@@ -491,7 +514,8 @@ namespace SubPicker
                 if (!Flags.Contains("forced") && Cues > 0 && share >= 0.9) Auto.Add("forced");   // PGS forced flag
             }
             else (Cues, SdhRatio) = Core.Analyse(path);
-            if (!Flags.Overlaps(Core.SdhFlags) && SdhRatio >= Core.SdhThreshold) Auto.Add("sdh");
+            if (!Flags.Overlaps(Core.SdhFlags) && !Flags.Contains("forced")
+                && SdhRatio >= Core.SdhThreshold && SdhRatio * Cues >= Core.SdhMinCues) Auto.Add("sdh");
         }
 
         public bool IsSdh => Flags.Overlaps(Core.SdhFlags) || Auto.Overlaps(Core.SdhFlags);

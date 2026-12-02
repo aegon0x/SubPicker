@@ -88,7 +88,7 @@ All subtitles in the current folder, grouped by language, with one row per file.
 - **List order.** *Missing first*, or *MKV order* (English first, then A–Z).
 - **Selection tools.** *Auto-select by priority* picks the best file for every language. *Select none* clears the selection. *Expand* / *Collapse* open or close all languages. Click a file to tick it, or tick the box on a language row to select every file in it.
 - **Automatic SDH and forced detection.** Detection reads the subtitle text, not just the file name. Files detected this way are marked **auto**.
-  - **SDH** is recognized from sound descriptions such as `[door slams]` or `(sighs)`. Music notes alone don't count.
+  - **SDH** is recognized by checking the whole file for sound descriptions such as `[door slams]` or `(sighs)` and speaker labels such as `JOHN:`. A file counts as SDH when at least 8 % of its lines (and at least 20 lines) have them. Music notes, Japanese furigana readings such as `芥子(けし)` and translated on-screen signs are not counted.
   - **Forced** tracks are recognized by their low line count: under 20 % of the median for that folder.
   - For **PGS** (`.sup`) image subtitles, the forced flag stored inside the file is read.
 - **More sources.** Use *Add subtitle files…*, *From MKV…*, or drag subtitle files (`.srt`, `.ass`, `.ssa`, `.vtt`, `.sup`), folders or an MKV onto the window.
@@ -121,7 +121,7 @@ The final list of tracks exactly as it will be exported. Every column can be rev
 | **SOURCE TAG** | The Source tag for this track: free text, or the path to an XML file (see [Source tags](#5-source-tags)). |
 | **PROVIDER / FILE** | Where the track came from. Double-click to open the file. |
 
-- **MKVToolNix ordering.** *Auto sort* puts English first, then the other languages A–Z. Regional variants follow a fixed order: Castilian → Latin American Spanish, European → Brazilian Portuguese, Metropolitan → Canadian → Belgian → Swiss French, Simplified → Traditional Chinese, and so on. Normal, SDH and forced versions of a language stay together.
+- **MKVToolNix ordering.** *Auto sort* puts English first, then the other languages A–Z. Regional variants follow a fixed order: Castilian → Latin American Spanish, European → Brazilian Portuguese, Metropolitan → Canadian → Belgian → Swiss French, Simplified → Singapore → Traditional → Hong Kong → Taiwan Chinese, and so on. Normal, SDH and forced versions of a language stay together.
 - **Automatic track names.** Names such as *SDH*, *Forced*, *European*, *Brazilian*, *Latin American*, *Canadian*, *Traditional* or *Alternate* are filled in from the language code and flags. Languages that don't need a name, such as Serbian Latin and Cyrillic, are left empty.
 - **Inline editing.** Double-click a cell to edit it in place. **Enter** saves the change and **Esc** cancels it. Edited cells are highlighted in yellow. *Reset edits* restores the automatic values.
 - **Drag to reorder.** Press and hold a row, then drag it to a new position. Several selected rows move together.
