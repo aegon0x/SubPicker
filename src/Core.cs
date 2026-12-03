@@ -422,7 +422,8 @@ namespace SubPicker
             return pre != "" ? pre : fallback;
         }
 
-        /// Subtitle files in folder and its sub-folders (export folders skipped).
+        /// Subtitle files in folder and its sub-folders (export / Synced folders and the folders
+        /// .mks tracks were extracted to are skipped - an .mks is opened on its own).
         public static List<string> ListSubs(string folder)
         {
             var outp = new List<string>();
@@ -442,6 +443,7 @@ namespace SubPicker
                 {
                     string n = Path.GetFileName(d);
                     if (SkipDirs.Contains(n.ToLowerInvariant()) || n.StartsWith(".") || n.StartsWith("_")) continue;
+                    if (File.Exists(d + ".mks") || (n.EndsWith(" Subs") && File.Exists(d.Substring(0, d.Length - 5) + ".mks"))) continue;   // an .mks's extracted tracks
                     Walk(d);
                 }
             }

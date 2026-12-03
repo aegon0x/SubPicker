@@ -92,7 +92,7 @@ All subtitles in the current folder, grouped by language, with one row per file.
   - **Forced** tracks are recognized by their low line count: under 20 % of the median for that folder.
   - For **PGS** (`.sup`) image subtitles, the forced flag stored inside the file is read.
 - **More sources.** Use *Add subtitle files…*, *From MKV…*, or drag subtitle files (`.srt`, `.ass`, `.ssa`, `.vtt`, `.sup`), folders or an MKV onto the window.
-- **MKS files.** **Open folder / MKS…** opens one window for both: pick an `.mks` file to open only its subtitle tracks (extracted into a folder named after it), or go into a folder and click *Open* with *Select this folder* to open the whole folder - any `.mks` inside it is extracted and listed with the other files. Dropping an `.mks` on the window works too. Each MKS is extracted only once, with a progress window while it runs.
+- **MKS files.** **Open folder / MKS…** opens one window for both: pick an `.mks` file to open only its subtitle tracks (extracted into a folder named after it), or go into a folder and click *Open* with *Select this folder* to open only that folder's own subtitle files (any `.mks` in it, the folders its tracks were extracted to, and `Synced` are left out - open an `.mks` by picking it). Dropping an `.mks` on the window works too. Each MKS is extracted only once, with a progress window while it runs.
 - **Long paths.** Folders and files with paths longer than 260 characters work everywhere, including with MKVToolNix, 7-Zip, alass and ffsubsync.
 - **Quick access.** Double-click a file to open it in its default program.
 

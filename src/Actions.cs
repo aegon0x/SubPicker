@@ -531,16 +531,6 @@ namespace SubPicker
             { "S_TEXT/UTF8", ".srt" }, { "S_TEXT/ASCII", ".srt" }, { "S_TEXT/ASS", ".ass" },
             { "S_TEXT/SSA", ".ssa" }, { "S_TEXT/WEBVTT", ".vtt" }, { "S_HDMV/PGS", ".sup" } };
 
-        /// .mks files in an opened folder: every subtitle track is extracted once into a folder named after
-        /// the .mks (next to it), so the tracks show up on Pick subtitles with the other files.
-        void ExtractMksIn(string dir)
-        {
-            List<string> mks;
-            try { mks = Directory.GetFiles(dir, "*.mks", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal).ToList(); }
-            catch { return; }
-            ExtractMks(mks);
-        }
-
         /// Folder the subtitle tracks of an .mks are extracted to: "<name>" next to the file.
         static string MksOutDir(string mk)
         {

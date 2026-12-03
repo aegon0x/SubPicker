@@ -1040,7 +1040,6 @@ namespace SubPicker
         {
             if (!keep) loadedFromDownload = downloaded;
             dir = Path.GetFullPath(Tools.LongName(dir)).TrimEnd('\\');
-            if (!keep) ExtractMksIn(dir);                     // .mks files in the folder -> their subtitle tracks
             MergeTagsDir();
             var paths = Core.ListSubs(dir);
             if (paths.Count == 0) { Ask.Warn(this, $"No subtitle files found in:\n{dir}"); return; }
