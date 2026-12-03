@@ -107,8 +107,9 @@ namespace SubPicker
 
         public static Button Btn(string text, EventHandler click, bool accent = false)
         {
-            var b = new Button
+            var b = new FlatBtn
             {
+                Accent = accent,
                 Text = text, FlatStyle = FlatStyle.Flat, ForeColor = accent ? Color.White : Fg,
                 BackColor = accent ? Accent : Field, Font = accent ? Bold : Base, AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(Px(10), Px(3), Px(10), Px(3)),
@@ -530,6 +531,24 @@ namespace SubPicker
         }
 
         protected override void Dispose(bool disposing) { if (disposing) t.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// Flat button that draws its own disabled look (Windows' disabled flat button is dark with grey text):
+    /// accent buttons turn a muted blue, others a dim field colour, so a button waiting for work still reads well.
+    class FlatBtn : Button
+    {
+        public bool Accent;
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Enabled) { base.OnPaint(e); return; }
+            var g = e.Graphics;
+            var r = ClientRectangle;
+            using (var bg = new SolidBrush(Accent ? Th.Sel : Th.Field)) g.FillRectangle(bg, r);
+            using (var pen = new Pen(Accent ? Th.Sel : Th.Border)) g.DrawRectangle(pen, 0, 0, r.Width - 1, r.Height - 1);
+            TextRenderer.DrawText(g, Text, Font, r, Accent ? Th.PillFg : Th.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
     }
 
     class LogBox : RichTextBox

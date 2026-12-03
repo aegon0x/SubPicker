@@ -1109,13 +1109,24 @@ namespace SubPicker
             foreach (var k in sel.Keys.ToList()) sel[k] = false;
             foreach (var items in Groups().Values)
             {
+                // items are in provider-priority order: each variant (region + SDH + forced) is taken from the
+                // first provider that has it, so e.g. zh-Hant-HK or es-ES SDH missing from the primary still get ticked
                 string best = items[0].Provider;
                 var seen = new HashSet<(string, bool, bool)>();
                 foreach (var s in items)
                 {
-                    var key = (s.Tag, s.IsSdh, s.IsForced);
                     if (s.IsForced && s.Base != "en") continue;            // forced subs: only English is ticked by default
-                    if (s.Provider == best && seen.Add(key)) sel[s.Path] = true;
+                    var key = (s.Tag.ToLowerInvariant(), s.IsSdh, s.IsForced);
+                    if (seen.Contains(key)) continue;
+                    if (s.Provider != best)
+                    {
+                        // a plain "es" and a regional "es-ES" are probably the same track: don't add one next to the other
+                        bool generic = s.Region == "";
+                        if (generic ? seen.Any(k => k.Item2 == s.IsSdh && k.Item3 == s.IsForced)
+                                    : seen.Contains((s.Base, s.IsSdh, s.IsForced))) continue;
+                    }
+                    seen.Add(key);
+                    sel[s.Path] = true;
                 }
             }
             RebuildPick();
