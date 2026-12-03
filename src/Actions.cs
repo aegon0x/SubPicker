@@ -802,7 +802,7 @@ namespace SubPicker
             if (l == "") return null;
             bool err = Regex.IsMatch(l, @"\berror\b|failed|Traceback", RegexOptions.IgnoreCase);
             bool good = l.StartsWith("shifted block") || l.Contains("offset seconds") || l.StartsWith("Processed");
-            log.Write(indent + l, err ? "err" : good ? "ok" : null);
+            log.WriteShift(indent + l, err ? "err" : good ? "ok" : null);
             return l;
         }
 
@@ -883,7 +883,7 @@ namespace SubPicker
                         string last = "";
                         int code = Tools.RunLines(exe, args, line => { var l = LiveLine(log, line, "    "); if (l != null) last = l; });   // live
                         if (code == 0 && File.Exists(dst) && new FileInfo(dst).Length > 0)
-                        { results[t.PathKey] = dst; log.Write("    ok  ·  " + Core.ShiftSummary(t.Src, dst), "ok"); }
+                        { results[t.PathKey] = dst; log.WriteShift("    ok  ·  " + Core.ShiftSummary(t.Src, dst), "ok"); }
                         else log.Write("    failed: " + (last != "" ? last : $"exit code {code}"), "err");
                         counted(results.Count, n - results.Count);
                         double pct = n * 100.0 / jobs.Count;
@@ -897,7 +897,7 @@ namespace SubPicker
                     log.Write("How much each subtitle was moved:", "head");
                     foreach (var t in jobs)
                         if (results.TryGetValue(t.PathKey, out var dst))
-                            log.Write($"  {t.Lang,-10} {Core.ShiftSummary(t.Src, dst)}   ·  {t.Sub.Name}");
+                            log.WriteShift($"  {t.Lang,-10} {Core.ShiftSummary(t.Src, dst)}   ·  {t.Sub.Name}");
                     foreach (var t in jobs.Where(t => !results.ContainsKey(t.PathKey)))
                         log.Write($"  {t.Lang,-10} not synced   ·  {t.Sub.Name}", "err");
                 }

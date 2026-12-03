@@ -554,6 +554,28 @@ namespace SubPicker
             AppendText(text + "\n");
             ScrollToCaret();
         }
+
+        public static readonly Color ShiftColor = ColorTranslator.FromHtml("#ffc46b");
+        // "-9.998 s", "+1:02.500 min", and alass's "by -0:00:09.998"
+        static readonly System.Text.RegularExpressions.Regex ShiftRe = new System.Text.RegularExpressions.Regex(
+            @"[+-]\d+(?::\d{2})?\.\d{3} (?:s|min)\b|(?<=\bby )-?\d+:\d{2}:\d{2}\.\d{3}");
+
+        /// Like Write, but every shift time in the line is shown in amber so it stands out.
+        public void WriteShift(string text, string tag = null)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(() => WriteShift(text, tag))); return; }
+            Color baseCol = tag == "ok" ? Th.Ok : tag == "err" ? Th.Err : tag == "head" ? Th.Fg : Th.Muted;
+            int pos = 0;
+            void Put(string s, Color c) { if (s == "") return; SelectionStart = TextLength; SelectionLength = 0; SelectionColor = c; AppendText(s); }
+            foreach (System.Text.RegularExpressions.Match m in ShiftRe.Matches(text))
+            {
+                Put(text.Substring(pos, m.Index - pos), baseCol);
+                Put(m.Value, ShiftColor);
+                pos = m.Index + m.Length;
+            }
+            Put(text.Substring(pos) + "\n", baseCol);
+            ScrollToCaret();
+        }
     }
 
     class DarkColors : ProfessionalColorTable
