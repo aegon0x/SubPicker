@@ -711,8 +711,22 @@ namespace SubPicker
             d.Body.AutoScrollMinSize = new Size(0, Th.Px(480));
 
             Button start = null;
+            bool running = false;
+            // While a sync runs the button stays a muted blue "Syncing…" (a disabled flat button gets Windows' grey text)
+            void Busy(bool on)
+            {
+                running = on;
+                start.Text = on ? "Syncing…" : "Start sync";
+                start.BackColor = on ? Th.Sel : Th.Accent;
+                start.ForeColor = on ? Th.PillFg : Color.White;
+                start.FlatAppearance.BorderColor = on ? Th.Sel : Th.Accent;
+                start.FlatAppearance.MouseOverBackColor = on ? Th.Sel : Th.AccentHi;
+                start.FlatAppearance.MouseDownBackColor = on ? Th.Sel : Th.AccentDn;
+                start.Cursor = on ? Cursors.WaitCursor : Cursors.Hand;
+            }
             start = d.AddButton("Start sync", (s, e) =>
             {
+                if (running) return;
                 string reff;
                 if (refMode.Value == "file")
                 {
@@ -725,9 +739,9 @@ namespace SubPicker
                 cfg["sync_tool"] = tool.Value; cfg["sync_method"] = method.Value;
                 cfg.Save();
                 var jobs = targets.Where(t => !string.Equals(t.Src, reff, StringComparison.OrdinalIgnoreCase)).ToList();
-                start.Enabled = false;
+                Busy(true);
                 string tl2 = tool.Value, me = method.Value;
-                Task.Run(() => SyncRun(jobs, reff, tl2, me, outDir, log, pb, () => start.Enabled = true));
+                Task.Run(() => SyncRun(jobs, reff, tl2, me, outDir, log, pb, () => Busy(false)));
             }, true);
             d.AddButton("Close", (s, e) => d.Close());
             d.Show(this);
