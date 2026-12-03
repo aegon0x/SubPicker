@@ -712,6 +712,14 @@ namespace SubPicker
 
             Button start = null;
             bool running = false;
+            // "Synced 12 / 43" on the left of the button bar, updated as each subtitle finishes
+            var count = new Label { AutoSize = true, ForeColor = Th.Muted, Font = Th.Bold, Text = "", Margin = new Padding(Th.Px(4), Th.Px(8), 0, 0) };
+            d.LeftButtons.Controls.Add(count);
+            void ShowCount(int ok, int bad, int total)
+            {
+                count.Text = $"Synced {ok} / {total}" + (bad > 0 ? $"   ·   {bad} failed" : "");
+                count.ForeColor = bad > 0 ? Th.Err : ok == total ? Th.Ok : Th.PillFg;
+            }
             // While a sync runs the button stays a muted blue "Syncing…" (a disabled flat button gets Windows' grey text)
             void Busy(bool on)
             {
@@ -741,7 +749,9 @@ namespace SubPicker
                 var jobs = targets.Where(t => !string.Equals(t.Src, reff, StringComparison.OrdinalIgnoreCase)).ToList();
                 Busy(true);
                 string tl2 = tool.Value, me = method.Value;
-                Task.Run(() => SyncRun(jobs, reff, tl2, me, outDir, log, pb, () => Busy(false)));
+                ShowCount(0, 0, jobs.Count);
+                Task.Run(() => SyncRun(jobs, reff, tl2, me, outDir, log, pb, () => Busy(false),
+                                       (ok, bad) => Ui(() => ShowCount(ok, bad, jobs.Count))));
             }, true);
             d.AddButton("Close", (s, e) => d.Close());
             d.Show(this);
@@ -796,7 +806,7 @@ namespace SubPicker
             return l;
         }
 
-        void SyncRun(List<Track> jobs, string reff, string tool, string method, string outDir, LogBox log, Bar pb, Action finished)
+        void SyncRun(List<Track> jobs, string reff, string tool, string method, string outDir, LogBox log, Bar pb, Action finished, Action<int, int> counted)
         {
             var results = new Dictionary<string, string>();
             try
@@ -834,7 +844,15 @@ namespace SubPicker
                                 Environment.SetEnvironmentVariable("PATH", td + ";" + path);
                         }
                         // -u: Python prints each line as it happens (otherwise everything arrives at the end)
-                        Tools.RunLines(Tools.PythonCmd(), new[] { "-u", bs, "--use", tool, reff, tin, tout }, line => LiveLine(log, line, "  "));
+                        int done = 0, bad = jobs.Count - srt.Count;
+                        if (bad > 0) counted(0, bad);
+                        Tools.RunLines(Tools.PythonCmd(), new[] { "-u", bs, "--use", tool, reff, tin, tout }, line =>
+                        {
+                            var l = LiveLine(log, line, "  ");   // batchsync prints "Processed: …" / "Error processing …" once per file
+                            if (l == null) return;
+                            if (l.StartsWith("Processed")) counted(++done, bad);
+                            else if (l.StartsWith("Error processing") || l.StartsWith("Unexpected error")) counted(done, ++bad);
+                        });
                         foreach (var kv in names)
                         {
                             string o = Path.Combine(tout, kv.Key);
@@ -867,6 +885,7 @@ namespace SubPicker
                         if (code == 0 && File.Exists(dst) && new FileInfo(dst).Length > 0)
                         { results[t.PathKey] = dst; log.Write("    ok  ·  " + Core.ShiftSummary(t.Src, dst), "ok"); }
                         else log.Write("    failed: " + (last != "" ? last : $"exit code {code}"), "err");
+                        counted(results.Count, n - results.Count);
                         double pct = n * 100.0 / jobs.Count;
                         Ui(() => pb.Value = pct);
                     }
@@ -886,6 +905,7 @@ namespace SubPicker
             catch (Exception ex) { log.Write("Failed: " + ex.Message, "err"); }
             finally
             {
+                counted(results.Count, jobs.Count - results.Count);   // final count from the files actually written
                 Ui(() =>
                 {
                     foreach (var kv in results)
