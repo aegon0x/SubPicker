@@ -22,3 +22,10 @@ bin/
 obj/
 .vs/
 *.user
+
+# Rust build output and generated files
+target/
+res/app.rc
+res/themes_rs.txt
+res/logo_preview.png
+__pycache__/
