@@ -202,7 +202,7 @@ There are 14: Midnight teal (the default), Charcoal, Catppuccin Mocha, Cappuccin
 
 ## Installation
 
-1. Download `SubPicker-3.0.0.zip` from the [latest release](../../releases/latest) and unzip it.
+1. Download `SubPicker-3.1.0.zip` from the [latest release](../../releases/latest) and unzip it.
 2. You get a `SubPicker` folder with `SubPicker.exe` inside. Keep the folder wherever you like (for example `D:\SubPicker`) and run the exe from there. There is no installer, and your settings stay inside that folder.
 3. Open Settings (the gear in the top right) once, enter your subtitle site address and login, and check the tool paths. Most of them are found automatically.
 
