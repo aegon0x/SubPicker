@@ -207,6 +207,29 @@ pub fn scan_tags_dir(folder: &str) -> Vec<(String, String)> {
     names.iter().filter_map(|f| TAG_FILE_RE.captures(f).map(|c| (c[1].trim().to_string(), join(folder, f)))).collect()
 }
 
+/// XML files of the tags folder that can be a track's source tag (the film-wide "Global Tags" files can't)
+pub fn tag_xml_files(folder: &str) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(folder) else { return vec![] };
+    rd.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|f| { let l = f.to_lowercase(); l.ends_with(".xml") && !l.contains("global tags") }).map(|f| join(folder, &f)).collect()
+}
+
+/// Files whose name contains every typed word ("arr usa", "bluray" = "Blu-ray"), best first: the name starts with the text, a word of it does, the rest
+pub fn suggest_files(files: &[String], typed: &str) -> Vec<String> {
+    let q = typed.trim().to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.is_empty() { return vec![]; }
+    let mut hits: Vec<(u8, String, &String)> = files.iter().filter_map(|f| {
+        let name = stem(f).to_lowercase();
+        let flat = tag_key(&name);
+        if !words.iter().all(|w| name.contains(w) || flat.contains(&tag_key(w))) { return None; }
+        let rank = if name.starts_with(&q) { 0 } else if TOK_SPLIT_RE.split(&name).any(|t| t.starts_with(words[0])) { 1 } else { 2 };
+        Some((rank, name, f))
+    }).collect();
+    hits.sort();
+    hits.into_iter().map(|h| h.2.clone()).collect()
+}
+
 /// Bring the code -> XML table up to date with the tags folder. Entries whose file still exists are never changed;
 /// an entry whose XML was renamed or deleted takes the new file. Returns the codes that were added or repaired.
 pub fn merge_tag_files(table: &mut Vec<(String, String)>, folder: &str) -> Vec<String> {
@@ -646,6 +669,20 @@ mod tests {
         assert!(merge_tag_files(&mut t, &d).is_empty());
         t.push(("BluRay".into(), join(&d, "BluRay Source Tag.xml")));       // also not when the table has one
         assert_eq!(tag_for(&t, "Film.2026.1080p.BluRay.REMUX.AVC-X_track6_[eng].srt"), "");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn typed_text_suggests_tag_files() {
+        let d = dir(&["Arrow USA Source Tag.xml", "CEE Blu-ray Source Tag.xml", "GBR BluRay Source Tag.xml", "Warner Bros. FRA Blu-ray (2010).xml", "MA Source Tag.xml", "Penguin BluRay Source Tag.xml", "Silo Global Tags.xml", "NORDiC Source Tag.txt"]);
+        let files = tag_xml_files(&d);
+        let s = |q: &str| suggest_files(&files, q).iter().map(|p| file_name(p)).collect::<Vec<_>>();
+        assert_eq!(files.len(), 6);
+        assert_eq!(s("Arr"), ["Arrow USA Source Tag.xml"]);
+        assert_eq!(s("usa arr"), ["Arrow USA Source Tag.xml"]);
+        assert_eq!(s("bluray").len(), 4);
+        assert_eq!(s("ma")[0], "MA Source Tag.xml");
+        for none in ["", "  ", "Bongo WEB-DL", "MA WEB-DL", "silo"] { assert!(s(none).is_empty(), "{none}"); }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

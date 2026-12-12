@@ -144,11 +144,13 @@ D:\TAGS\
 └─ HMAX Source Tag.xml     → used for  Movie.2024.HMAX.WEB.es.srt
 ```
 
-Set the folder in **Settings → Source tags → Tags folder**. Every track whose file name contains a matching code gets that XML. Any code works, and so does the provider's name (`PLYR` or `Player`). Blu-ray subtitles never get a tag on their own, because discs differ from release to release: check which one it is, then pick the XML with the **…** button in the SOURCE TAG cell. New and renamed files in the folder are picked up when you come back to SubPicker or open Track order, or right away with **Scan**. The table lists each code with its XML; use **+ Add new…**, **Change…** or **Remove** to edit it by hand. A red row means its XML file is gone.
+Set the folder in **Settings → Source tags → Tags folder**. Every track whose file name contains a matching code gets that XML. Any code works, and so does the provider's name (`PLYR` or `Player`). Blu-ray subtitles never get a tag on their own, because discs differ from release to release: check which one it is, then add the tag yourself.
+
+While you type in a SOURCE TAG cell, SubPicker lists the XML files in the tags folder whose names match (`arr` finds `Arrow USA Source Tag.xml`). Click one, or use the arrow keys and Enter. If you just keep typing and press Enter, your text becomes the tag. The **…** button browses for a file anywhere. New and renamed files in the folder are picked up when you come back to SubPicker or open Track order, or right away with **Scan**. The table lists each code with its XML; use **+ Add new…**, **Change…** or **Remove** to edit it by hand. A red row means its XML file is gone.
 
 #### b) Typed by hand
 
-You don't need an XML at all. Type any text into the SOURCE TAG cell, such as `iTunes WEB-DL`, or use *right-click → Source text…* to set it on many tracks at once. At export SubPicker writes a valid Matroska tags file for you:
+You don't need an XML at all. Type any text into the SOURCE TAG cell, such as `iTunes WEB-DL`, or use *right-click → Source text* to set it on many tracks at once. At export SubPicker writes a valid Matroska tags file for you:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>

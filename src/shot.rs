@@ -9,17 +9,20 @@ use std::time::{Duration, Instant};
 
 static DIR: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("SUBPICKER_SHOT_DIR").ok().filter(|d| !d.is_empty()));
 
-enum Step { Ev(Vec<Event>), Wait(u64), Shot(String), Drop(String) }
+enum Step { Ev(Vec<Event>), Wait(u64), Ctrl(bool), Shot(String), Drop(String) }
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static QUEUE: LazyLock<Mutex<(VecDeque<Step>, Option<Instant>)>> = LazyLock::new(|| Mutex::new((VecDeque::new(), None)));
 
 fn btn(p: Pos2, b: PointerButton, down: bool) -> Event { Event::PointerButton { pos: p, button: b, pressed: down, modifiers: Modifiers::NONE } }
+
+static CTRL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn parse(line: &str, q: &mut VecDeque<Step>) {
     let a: Vec<&str> = line.split_whitespace().collect();
     let f = |i: usize| a.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
     match a.first().copied() {
         Some("shot") => q.push_back(Step::Shot(a.get(1).unwrap_or(&"shot").to_string())),
+        Some("ctrl") => q.push_back(Step::Ctrl(a.get(1) == Some(&"on"))),
         Some("wait") => q.push_back(Step::Wait(f(1) as u64)),
         Some("drop") => q.push_back(Step::Drop(line[4..].trim().to_string())),
         Some(c @ ("click" | "rclick" | "dbl")) => {
@@ -60,6 +63,7 @@ pub fn inject(ctx: &Context, raw: &mut RawInput) {
     let Some(dir) = DIR.as_ref() else { return };
     ctx.request_repaint_after(Duration::from_millis(30));
     let mut g = QUEUE.lock().unwrap();
+    if CTRL.load(std::sync::atomic::Ordering::Relaxed) { raw.modifiers = Modifiers::CTRL | Modifiers::COMMAND; }
     let req = format!("{dir}\\req.txt");
     if let Ok(text) = std::fs::read_to_string(&req) {
         let _ = std::fs::remove_file(&req);
@@ -69,6 +73,7 @@ pub fn inject(ctx: &Context, raw: &mut RawInput) {
     while let Some(s) = g.0.pop_front() {
         match s {
             Step::Wait(ms) => { g.1 = Some(Instant::now() + Duration::from_millis(ms)); return; }
+            Step::Ctrl(on) => { CTRL.store(on, std::sync::atomic::Ordering::Relaxed); return; }
             Step::Ev(evs) => { log(&format!("ev {:?}", evs)); raw.events.extend(evs) }
             Step::Drop(p) => { raw.dropped_files.push(egui::DroppedFile { path: Some(p.into()), ..Default::default() }); return; }
             Step::Shot(name) => { PENDING.lock().unwrap().push(name); g.1 = Some(Instant::now() + Duration::from_millis(150)); return; }

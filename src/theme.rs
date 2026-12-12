@@ -328,6 +328,61 @@ pub fn seg(ui: &mut Ui, value: &mut String, items: &[(&str, String)]) -> bool {
 }
 
 /// Text field (32 high) with a border that turns blue when focused
+/// Suggestion list under a text box. Nothing is highlighted until the user picks, so Enter keeps the typed text.
+#[derive(Default)]
+pub struct Suggest { pub files: Vec<String>, pub sel: Option<usize> }
+
+impl Suggest {
+    const MAX: usize = 10;
+    fn hits(&self, typed: &str) -> Vec<String> { let mut h = crate::core::suggest_files(&self.files, typed); h.truncate(Self::MAX); h }
+
+    /// Call before the text box: Up / Down move through the list, Enter takes the highlighted file
+    pub fn keys(&mut self, ctx: &egui::Context, typed: &str) -> Option<String> {
+        if self.files.is_empty() { return None; }
+        let hits = self.hits(typed);
+        if hits.is_empty() { self.sel = None; return None; }
+        let n = hits.len();
+        let none = egui::Modifiers::NONE;
+        let (down, up) = ctx.input_mut(|i| (i.consume_key(none, egui::Key::ArrowDown), i.consume_key(none, egui::Key::ArrowUp)));
+        if down { self.sel = match self.sel { None => Some(0), Some(k) if k + 1 < n => Some(k + 1), _ => None }; }
+        if up { self.sel = match self.sel { None => Some(n - 1), Some(0) => None, Some(k) => Some(k - 1) }; }
+        let k = self.sel.filter(|k| *k < n)?;
+        ctx.input_mut(|i| i.consume_key(none, egui::Key::Enter)).then(|| hits[k].clone())
+    }
+
+    /// Call after the text box: draws the list below it (above when there is no room). Returns the file that was clicked.
+    pub fn popup(&mut self, ctx: &egui::Context, anchor: Rect, typed: &str) -> Option<String> {
+        if self.files.is_empty() { return None; }
+        let hits = self.hits(typed);
+        if hits.is_empty() { return None; }
+        let (rh, screen) = (30.0, ctx.screen_rect());
+        let h = hits.len() as f32 * rh + 8.0;
+        let mut picked = None;
+        let area = egui::Area::new(egui::Id::new("suggest")).order(egui::Order::Foreground).constrain(false);
+        let w = ctx.fonts(|f| hits.iter().map(|p| f.layout_no_wrap(crate::core::file_name(p), base(), FG()).size().x).fold(0.0, f32::max)) + 32.0;
+        let w = w.max(anchor.width()).min(screen.width() - 16.0);
+        let y = if anchor.bottom() + 4.0 + h <= screen.bottom() - 4.0 { anchor.bottom() + 4.0 } else { anchor.top() - 4.0 - h };
+        let pos = Pos2::new(anchor.left().min(screen.right() - 8.0 - w), y);
+        let shown = area.fixed_pos(pos).show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click_and_drag());
+            ui.painter().rect(r, CornerRadius::same(8), HEAD_BG(), Stroke::new(1.0, ACCENT()), egui::StrokeKind::Inside);
+            let (pointer, pressed) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed()));
+            for (k, p) in hits.iter().enumerate() {
+                let rr = Rect::from_min_size(Pos2::new(r.left() + 4.0, r.top() + 4.0 + k as f32 * rh), Vec2::new(w - 8.0, rh));
+                let over = pointer.map(|q| rr.contains(q)).unwrap_or(false);
+                if over { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                if over || self.sel == Some(k) { ui.painter().rect_filled(rr, CornerRadius::same(6), if self.sel == Some(k) { SEL() } else { HOVER() }); }
+                let name = fit(ui, &crate::core::file_name(p), &base(), rr.width() - 20.0);
+                ui.painter().text(Pos2::new(rr.left() + 10.0, rr.center().y), egui::Align2::LEFT_CENTER, name, base(), FG());
+                // on press, not on release: the press already takes the keyboard from the text box, which ends the edit
+                if over && pressed { picked = Some(p.clone()); }
+            }
+        });
+        ctx.move_to_top(shown.response.layer_id);
+        picked
+    }
+}
+
 pub fn field(ui: &mut Ui, text: &mut String, width: f32, hint: &str, password: bool, font: FontId) -> Response {
     let (rect, slot) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(R_CTRL), FIELD());

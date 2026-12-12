@@ -73,7 +73,8 @@ pub struct Snap { overrides: HashMap<String, Ov>, order: Option<Vec<String>>, no
 #[derive(Clone)]
 pub struct Hold { pub row: usize, pub time: f64, pub pos: Pos2, pub armed: bool, pub drop: Option<usize>, pub set: Vec<String>, pub cancelled: bool }
 
-pub struct CellEdit { pub path: String, pub key: &'static str, pub text: String, pub focus: bool, pub offset: f32 }
+/// also: the other selected tracks, when the edit is for all of them
+pub struct CellEdit { pub path: String, pub also: Vec<String>, pub key: &'static str, pub text: String, pub focus: bool, pub offset: f32, pub suggest: crate::theme::Suggest }
 
 pub enum After { OpenMks(String) }
 
@@ -131,6 +132,7 @@ pub struct App {
     pub track_hold: Option<Hold>,
     pub track_scroll: Option<f32>,
     pub menu_col: usize,
+    pub menu_row: usize,
     pub editing: Option<CellEdit>,
     // dialogs
     pub settings: Option<SettingsDlg>,
@@ -178,7 +180,7 @@ impl App {
             dl_searching: false, dl_running: false, dl_open: true, dl_prog: 0.0, dl_log: LogBox::default(),
             dl_groups: BTreeMap::new(), dl_sel: HashMap::new(), dl_closed: HashSet::new(), dl_opened: HashSet::new(), dl_rows: vec![], dl_cur: None,
             view: "all".into(), sort_mode: "missing".into(), pick_rows: vec![], pick_selected: HashSet::new(), pick_anchor: None, prov_hold: None,
-            track_rows: vec![], track_sel: HashSet::new(), track_anchor: None, track_cur_col: 0, track_hold: None, track_scroll: None, menu_col: 0, editing: None,
+            track_rows: vec![], track_sel: HashSet::new(), track_anchor: None, track_cur_col: 0, track_hold: None, track_scroll: None, menu_col: 0, menu_row: 0, editing: None,
             settings: None, extract: None, sync: None, task: None, progress: None, prompt: None, after: None,
             drop_cache: HashMap::new(), pending_pick_sel: None, undo_list: vec![], redo_list: vec![], last_snap: Snap::default(), snap_rebase: true, dirty: false, was_focused: true, start_arg: start,
         }
@@ -359,6 +361,13 @@ impl App {
         table
     }
 
+    /// Files suggested while typing a source tag: the tags folder, plus XMLs of the table that are somewhere else
+    pub fn tag_suggest(&self) -> crate::theme::Suggest {
+        let mut files = core::tag_xml_files(&self.cfg.get("tags_dir"));
+        for (_, p) in self.cfg.map("source_tags") { if core::exists_file(&p) && !files.iter().any(|f| core::eq_ic(f, &p)) { files.push(p); } }
+        crate::theme::Suggest { files, sel: None }
+    }
+
     /// Pick up new or renamed '<code> Source Tag.xml' files from the tags folder. true = something changed.
     pub fn merge_tags_dir(&mut self) -> bool {
         let dir = self.cfg.get("tags_dir");
@@ -490,13 +499,14 @@ impl App {
         self.refresh();
     }
 
-    pub fn commit_edit(&mut self, path: &str, key: &str, v: &str) {
+    pub fn commit_edit(&mut self, path: &str, also: &[String], key: &str, v: &str) {
         let v = v.trim().to_string();
         if let Some(t) = self.track_of(path) {          // nothing changed: not an edit
             let cur = match key { "lang" => t.lang, "tags" => t.tags, "delay" => if t.delay == 0 { String::new() } else { t.delay.to_string() }, _ => t.name };
             if cur == v { return; }
         }
-        let p = vec![path.to_string()];
+        let mut p = vec![path.to_string()];
+        p.extend(also.iter().filter(|x| *x != path).cloned());
         match key {
             "delay" => {
                 let mut x = v.replace("ms", "").replace('+', "").trim().to_string();

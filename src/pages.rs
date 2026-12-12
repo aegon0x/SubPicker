@@ -427,6 +427,11 @@ impl App {
         let m_synced = picked.iter().any(|t| !t.synced.is_empty());
         let m_tagged = picked.iter().any(|t| !t.tags.is_empty());
         let m_edited = picked.iter().any(|t| self.overrides.get(&t.path_key).map(|o| o.count() > 0).unwrap_or(false));
+        // source tag: files of the tags folder are suggested while typing
+        let mut picked_file: Option<String> = None;
+        let mut edit_rect: Option<Rect> = None;
+        let typed = editing.as_ref().map(|e| e.text.clone()).unwrap_or_default();
+        if let Some(e) = &mut editing { if !e.focus { picked_file = e.suggest.keys(c.ctx(), &typed); } }
         let info = th::grid(&mut c, "tracks", &cols, rows.len(), 34.0, scroll, |ui, i, cells, rr, resp| {
             let t = &rows[i];
             let selected = tsel.contains(&t.path_key) || hold.as_ref().map(|h| h.armed && h.set.contains(&t.path_key)).unwrap_or(false);
@@ -464,6 +469,7 @@ impl App {
                         }
                         if is_editing {
                             let e = editing.as_mut().unwrap();
+                            edit_rect = Some(fr);
                             let er = Rect::from_min_max(Pos2::new(x1 + 8.0, fr.top() + 1.0), Pos2::new(x2 - 6.0, fr.bottom() - 1.0));
                             let te = egui::TextEdit::singleline(&mut e.text).frame(false).font(th::base()).margin(egui::Margin::ZERO)
                                 .vertical_align(Align::Center).horizontal_align(if c.0 == "delay" { Align::Center } else { Align::Min }).desired_width(er.width());
@@ -507,7 +513,7 @@ impl App {
                 if m_synced { item(ui, "Undo sync", "undo_sync"); }
                 item(ui, "Set delay…", "delay");
                 ui.separator();
-                item(ui, "Source text…", "src_text");
+                item(ui, "Source text", "src_text");
                 item(ui, "Use provider as Source", "src_prov");
                 if m_tagged { item(ui, "Clear Source tag", "src_clear"); }
                 if m_edited { item(ui, "Reset edits", "reset"); }
@@ -517,14 +523,19 @@ impl App {
         }, |ci| { if T2[ci].0 == "sync" { header_sync = true; } });
 
         // the inline editor
+        if let (Some(e), Some(r)) = (&mut editing, edit_rect) {
+            if e.text != typed { e.suggest.sel = None; }
+            if picked_file.is_none() { picked_file = e.suggest.popup(c.ctx(), r, &e.text); }
+        }
+        if let Some(f) = picked_file { edit_done = Some((true, f)); }
         if let Some((commit, text)) = edit_done {
             let e = editing.take().unwrap();
-            if commit { self.commit_edit(&e.path, e.key, &text); }
+            if commit { self.commit_edit(&e.path, &e.also, e.key, &text); }
         }
         if let (Some(e), Some((_, off))) = (&editing, info) { if (e.offset - off).abs() > 0.5 {         // scrolled: end the edit
             let e = editing.take().unwrap();
             let t = e.text.clone();
-            self.commit_edit(&e.path, e.key, &t);
+            self.commit_edit(&e.path, &e.also, e.key, &t);
         } }
         if let (Some(e), Some((_, off))) = (&mut editing, info) { e.offset = off; }
         if self.editing.is_none() { self.editing = editing; }
@@ -532,7 +543,7 @@ impl App {
 
         // press: tick columns, tags browse button, selection + hold to drag
         if let Some((row, ci, x, cell)) = ev_press {
-            if self.editing.is_some() { let e = self.editing.take().unwrap(); let t = e.text.clone(); self.commit_edit(&e.path, e.key, &t); }
+            if self.editing.is_some() { let e = self.editing.take().unwrap(); let t = e.text.clone(); self.commit_edit(&e.path, &e.also, e.key, &t); }
             let c = T2[ci];
             self.track_cur_col = ci;
             if c.3 == "check" { self.toggle_flag(row, c.0); }
@@ -595,12 +606,14 @@ impl App {
             let t = &self.track_rows[row];
             if c.4 {
                 let value = match c.0 { "delay" => if t.delay != 0 { t.delay.to_string() } else { String::new() }, "lang" => t.lang.clone(), "name" => t.name.clone(), _ => t.tags.clone() };
-                self.editing = Some(CellEdit { path: t.path_key.clone(), key: c.0, text: value, focus: true, offset: info.map(|x| x.1).unwrap_or(0.0) });
+                let suggest = if c.0 == "tags" { self.tag_suggest() } else { th::Suggest::default() };
+                self.editing = Some(CellEdit { path: t.path_key.clone(), also: vec![], key: c.0, text: value, focus: true, offset: info.map(|x| x.1).unwrap_or(0.0), suggest });
             } else if matches!(c.0, "lname" | "provider" | "file") { let _ = services::open_path(&t.src); }
         }
         // right-click: select the row if it isn't
         if let Some((row, ci)) = ev_menu {
             self.menu_col = ci;
+            self.menu_row = row;
             let k = self.track_rows[row].path_key.clone();
             if !self.track_sel.contains(&k) { self.track_sel = [k].into_iter().collect(); self.track_anchor = Some(row); }
         }
@@ -646,7 +659,10 @@ impl App {
             "copy" => { let c = self.menu_col; self.copy_column(ctx, c); }
             "sync_sel" => self.set_sync(Some(sel)),
             "undo_sync" => self.undo_sync(sel),
-            "src_text" => self.ask_source_text(sel),
+            // typed in the cell of the clicked row, for all selected rows (offset NAN: taken from the list on the next frame)
+            "src_text" => if let Some(t) = self.track_rows.get(self.menu_row).cloned() {
+                self.editing = Some(CellEdit { path: t.path_key, also: sel, key: "tags", text: t.tags, focus: true, offset: f32::NAN, suggest: self.tag_suggest() });
+            },
             "src_prov" => self.source_from_provider(sel),
             "src_clear" => self.clear_tags(sel),
             "delay" => self.ask_delay(sel),

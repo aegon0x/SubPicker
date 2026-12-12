@@ -49,7 +49,7 @@ pub struct SyncDlg {
     total: usize,
 }
 
-pub enum PromptKind { SourceText(Vec<String>), Delay(Vec<String>) }
+pub enum PromptKind { Delay(Vec<String>) }
 pub struct Prompt { title: String, label: String, value: String, kind: PromptKind, focus: bool }
 
 const SUB_CODEC_EXT: &[(&str, &str)] = &[("S_TEXT/UTF8", ".srt"), ("S_TEXT/ASCII", ".srt"), ("S_TEXT/ASS", ".ass"),
@@ -724,13 +724,6 @@ impl App {
     }
 
     // ================================================================ prompts (text input)
-    pub fn ask_source_text(&mut self, paths: Vec<String>) {
-        if paths.is_empty() { return; }
-        let cur = self.track_of(&paths[0]).map(|t| t.tags).unwrap_or_default();
-        self.prompt = Some(Prompt { title: "Source tag".into(), label: format!("Source text for {} track(s):", paths.len()),
-            value: if core::is_xml_path(&cur) { String::new() } else { cur }, kind: PromptKind::SourceText(paths), focus: true });
-    }
-
     pub fn ask_delay(&mut self, paths: Vec<String>) {
         if paths.is_empty() { return; }
         let cur = self.track_of(&paths[0]).map(|t| t.delay).unwrap_or(0);
@@ -765,10 +758,6 @@ impl App {
         if !ok { return; }
         let p = self.prompt.take().unwrap();
         match p.kind {
-            PromptKind::SourceText(paths) => {
-                let v = p.value.trim().to_string();
-                if !v.is_empty() { self.set_override(&paths, |o| o.tags = Some(v.clone())); } else { self.clear_tags(paths); }
-            }
             PromptKind::Delay(paths) => match p.value.trim().parse::<i64>() {
                 Ok(ms) => self.set_override(&paths, |o| o.delay = Some(ms)),
                 Err(_) => win::error("Delay must be a whole number of milliseconds."),
