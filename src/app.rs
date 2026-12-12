@@ -145,7 +145,7 @@ pub struct App {
     pub undo_list: Vec<Snap>,
     pub redo_list: Vec<Snap>,
     last_snap: Snap,
-    snap_rebase: bool,      // the next refresh is not an edit (undo, redo, files loaded / added / deleted)
+    snap_rebase: bool,      // the next refresh is not an edit (undo, redo, files loaded / added)
     dirty: bool,
     was_focused: bool,
     start_arg: Option<String>,
@@ -407,28 +407,6 @@ impl App {
         for p in paths { self.sel.insert(p.clone(), false); }
         self.refresh();
         self.status_note = Some(format!("Removed {} from the list. The files are still on disk, and Undo brings them back.", if paths.len() == 1 { "1 track".into() } else { format!("{} tracks", paths.len()) }));
-    }
-
-    /// Move subtitle files to the Recycle Bin, after asking
-    pub fn delete_files(&mut self, paths: &[String]) {
-        if paths.is_empty() { return; }
-        if self.sync.as_ref().map(|s| s.running).unwrap_or(false) { win::info("Wait until the sync has finished."); return; }
-        let names: Vec<String> = paths.iter().take(10).map(|p| core::file_name(p)).collect();
-        let more = if paths.len() > 10 { format!("\n… and {} more", paths.len() - 10) } else { String::new() };
-        if !win::yes_no(&format!("Move {} to the Recycle Bin?\n\n{}{more}", if paths.len() == 1 { "this subtitle file".into() } else { format!("these {} subtitle files", paths.len()) }, names.join("\n"))) { return; }
-        win::recycle(paths);
-        let (gone, left): (Vec<String>, Vec<String>) = paths.iter().cloned().partition(|p| !core::exists_file(p));
-        let set: HashSet<String> = gone.iter().cloned().collect();
-        self.subs.retain(|s| !set.contains(&s.path));
-        for p in &gone { self.sel.remove(p); self.overrides.remove(p); self.no_sync.remove(p); }
-        if let Some(o) = &mut self.manual_order { o.retain(|p| !set.contains(p)); }
-        let here: HashSet<String> = self.subs.iter().map(|s| s.provider.clone()).collect();
-        self.prov_order.retain(|p| here.contains(p));
-        if self.prov_filter.as_ref().map(|f| !here.contains(f)).unwrap_or(false) { self.prov_filter = None; }
-        self.snap_rebase = true;
-        self.refresh();
-        if !gone.is_empty() { self.status_note = Some(format!("{} moved to the Recycle Bin.", if gone.len() == 1 { "1 file".into() } else { format!("{} files", gone.len()) })); }
-        if !left.is_empty() { win::warn(&format!("Could not delete:\n\n{}", left.iter().take(8).map(|p| core::file_name(p)).collect::<Vec<_>>().join("\n"))); }
     }
 
     fn do_refresh(&mut self) {

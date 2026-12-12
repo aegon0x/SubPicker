@@ -513,7 +513,6 @@ impl App {
                 if m_edited { item(ui, "Reset edits", "reset"); }
                 ui.separator();
                 item(ui, "Remove from list  (Del)", "remove");
-                item(ui, "Delete file…", "delete");
             });
         }, |ci| { if T2[ci].0 == "sync" { header_sync = true; } });
 
@@ -653,7 +652,6 @@ impl App {
             "delay" => self.ask_delay(sel),
             "reset" => self.reset_rows(&sel),
             "remove" => self.remove_rows(&sel),
-            "delete" => self.delete_files(&sel),
             _ => {}
         }
     }

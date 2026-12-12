@@ -20,35 +20,6 @@ extern "system" {
     fn GetCurrentThreadId() -> u32;
 }
 
-#[repr(C)]
-#[allow(non_snake_case)]
-struct ShFileOpStructW {
-    hwnd: isize,
-    wFunc: u32,
-    pFrom: *const u16,
-    pTo: *const u16,
-    fFlags: u16,
-    fAnyOperationsAborted: i32,
-    hNameMappings: *mut std::ffi::c_void,
-    lpszProgressTitle: *const u16,
-}
-
-#[link(name = "shell32")]
-extern "system" {
-    fn SHFileOperationW(op: *mut ShFileOpStructW) -> i32;
-}
-
-/// Move files to the Recycle Bin. Windows asks first if a file can only be deleted for good (e.g. on a network drive).
-pub fn recycle(paths: &[String]) {
-    let mut from: Vec<u16> = vec![];
-    for p in paths { from.extend(crate::services::short_arg(p).encode_utf16()); from.push(0); }
-    from.push(0);
-    // FO_DELETE; FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING
-    let mut op = ShFileOpStructW { hwnd: active(), wFunc: 3, pFrom: from.as_ptr(), pTo: std::ptr::null(), fFlags: 0x4 | 0x10 | 0x40 | 0x400 | 0x4000,
-        fAnyOperationsAborted: 0, hNameMappings: std::ptr::null_mut(), lpszProgressTitle: std::ptr::null() };
-    unsafe { SHFileOperationW(&mut op); }
-}
-
 extern "system" fn collect_window(hwnd: isize, param: isize) -> i32 {
     unsafe { (*(param as *mut Vec<isize>)).push(hwnd); }
     1

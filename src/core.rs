@@ -190,9 +190,9 @@ pub fn tag_key(code: &str) -> String {
 
 /// Keys a subtitle's source tag is looked up by, most specific first: the code in its name, the provider's name, its other codes
 pub fn provider_keys(s: &Sub) -> Vec<String> {
+    if s.provider == "Blu-ray" { return vec![]; }       // discs differ per release: the user checks and picks the tag
     let mut keys: Vec<String> = vec![];
     let mut add = |k: &str| { let k = tag_key(k); if !k.is_empty() && !keys.contains(&k) { keys.push(k) } };
-    if s.provider == "Blu-ray" { add("bluray"); add("bd"); return keys; }
     if let Some(raw) = provider_code(&stem(&s.name)) { add(&raw); }
     add(&s.provider);
     for (k, v) in PROVIDERS.read().unwrap().iter() { if *v == s.provider { add(k); } }
@@ -213,6 +213,7 @@ pub fn merge_tag_files(table: &mut Vec<(String, String)>, folder: &str) -> Vec<S
     let mut changed = vec![];
     for (code, path) in scan_tags_dir(folder) {
         let k = tag_key(&code);
+        if detect_provider(&code) == "Blu-ray" { continue; }       // never added on its own
         match table.iter_mut().find(|(c, _)| tag_key(c) == k) {
             Some(e) => if !exists_file(&e.1) { e.1 = path; changed.push(code); },
             None => { table.push((code.clone(), path)); changed.push(code); }
@@ -633,16 +634,18 @@ mod tests {
 
     #[test]
     fn every_source_tag_file_is_found() {
-        let d = dir(&["PLYR Source Tag.xml", "BluRay Source Tag.xml", "OSN+ Source Tag.xml", "XYZ Source Tag.xml", "iTunes Source Tag.xml", "Global Tags.xml", "NORDiC Source Tag.txt"]);
+        let d = dir(&["PLYR Source Tag.xml", "BluRay Source Tag.xml", "GBR Blu-ray Source Tag.xml", "BD Source Tag.xml", "OSN+ Source Tag.xml", "XYZ Source Tag.xml", "iTunes Source Tag.xml", "Global Tags.xml", "NORDiC Source Tag.txt"]);
         let mut t = vec![];
-        assert_eq!(merge_tag_files(&mut t, &d).len(), 5);
+        assert_eq!(merge_tag_files(&mut t, &d).len(), 4);
         assert_eq!(tag_for(&t, "Rebelia.2026.PLYR.WEB.pl.srt"), "PLYR Source Tag.xml");
-        assert_eq!(tag_for(&t, "Film.2026.1080p.BluRay.REMUX.AVC-X_track6_[eng].srt"), "BluRay Source Tag.xml");
+        assert_eq!(tag_for(&t, "Film.2026.1080p.BluRay.REMUX.AVC-X_track6_[eng].srt"), "");
         assert_eq!(tag_for(&t, "Film.2026.OSN.WEB.ar.srt"), "OSN+ Source Tag.xml");
         assert_eq!(tag_for(&t, "Film.2026.XYZ.WEB-DL.en.srt"), "XYZ Source Tag.xml");
         assert_eq!(tag_for(&t, "Film.2026.iT.WEB.en.srt"), "iTunes Source Tag.xml");
         assert_eq!(tag_for(&t, "Film.2026.NF.WEB.en.srt"), "");
         assert!(merge_tag_files(&mut t, &d).is_empty());
+        t.push(("BluRay".into(), join(&d, "BluRay Source Tag.xml")));       // also not when the table has one
+        assert_eq!(tag_for(&t, "Film.2026.1080p.BluRay.REMUX.AVC-X_track6_[eng].srt"), "");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

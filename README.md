@@ -124,7 +124,7 @@ The tracks exactly as they will be exported. Every column can be changed.
 - Double-click a cell to edit it. Enter saves and Esc cancels. Edited cells turn yellow, and **Reset edits** brings back the automatic values and the automatic order.
 - Drag a row to move it. Select several rows with Ctrl or Shift and they move together.
 - **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) cover edits, moves, ticks, removed tracks and resets.
-- Right-click the selected rows to copy a cell, tick SYNC for only those rows, set a delay, type a Source text, use the provider as the Source (for example *iTunes WEB-DL*), remove them from the list (Del), or delete the files. Deleted files go to the Recycle Bin after a confirmation.
+- Right-click the selected rows to copy a cell, tick SYNC for only those rows, set a delay, type a Source text, use the provider as the Source (for example *iTunes WEB-DL*), or remove them from the list (Del). Removing a track never touches the file on disk.
 
 <div align="center"><img src="docs/track-order.png" alt="Track order" width="900"></div>
 
@@ -144,7 +144,7 @@ D:\TAGS\
 └─ HMAX Source Tag.xml     → used for  Movie.2024.HMAX.WEB.es.srt
 ```
 
-Set the folder in **Settings → Source tags → Tags folder**. Every track whose file name contains a matching code gets that XML. Any code works, and so does the provider's name (`PLYR` or `Player`, `BluRay` for Blu-ray subtitles). New and renamed files in the folder are picked up when you come back to SubPicker or open Track order, or right away with **Scan**. The table lists each code with its XML; use **+ Add new…**, **Change…** or **Remove** to edit it by hand. A red row means its XML file is gone.
+Set the folder in **Settings → Source tags → Tags folder**. Every track whose file name contains a matching code gets that XML. Any code works, and so does the provider's name (`PLYR` or `Player`). Blu-ray subtitles never get a tag on their own, because discs differ from release to release: check which one it is, then pick the XML with the **…** button in the SOURCE TAG cell. New and renamed files in the folder are picked up when you come back to SubPicker or open Track order, or right away with **Scan**. The table lists each code with its XML; use **+ Add new…**, **Change…** or **Remove** to edit it by hand. A red row means its XML file is gone.
 
 #### b) Typed by hand
 
