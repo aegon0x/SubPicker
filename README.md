@@ -98,8 +98,8 @@ Pull subtitle tracks out of an MKV or MKS with mkvextract.
 
 - Each track gets a row with its language, name, codec, line count (or image count for PGS), size and DEFAULT, FORCED or SDH badges.
 - **All** and **None** buttons for quick selection.
-- **Save to** is an editable path, with **Browse…**, **Next to MKV** (a new folder named after the file) and **Open folder**.
-- The extracted tracks load straight into Pick subtitles, next to anything already there.
+- **Save to** is an editable path, with **Browse…**, **Next to MKV** (a new folder named after the file) and **Open folder**. When a folder is already open, it is the default.
+- The extracted tracks are added to the folder you have open, next to what is already there. Your edits and track order stay as they are. Tracks saved somewhere else are copied in. With nothing open, SubPicker opens the folder they were saved to.
 
 <div align="center"><img src="docs/extract.png" alt="Extract subtitle tracks from an MKV" width="640"></div>
 
@@ -121,9 +121,10 @@ The tracks exactly as they will be exported. Every column can be changed.
 
 - **Auto sort** puts English first and the other languages A to Z. Regional variants follow a fixed order: Castilian before Latin American Spanish, European before Brazilian Portuguese, Metropolitan, Canadian, Belgian and Swiss French, then Simplified, Singapore, Traditional, Hong Kong and Taiwan Chinese, and so on. The normal, SDH and forced versions of a language stay together.
 - Names such as *SDH*, *Forced*, *European*, *Brazilian*, *Latin American*, *Canadian*, *Traditional* or *Alternate* come from the language code and flags. Languages that don't need a name, such as Serbian Latin and Cyrillic, are left empty.
-- Double-click a cell to edit it. Enter saves and Esc cancels. Edited cells turn yellow, and **Reset edits** brings back the automatic values.
-- Press and hold a row, then drag it to a new position. Several selected rows move together.
-- Right-click the selected rows to copy a cell, track name or file name (Ctrl+C works too), tick or untick them for sync, undo a sync, type a Source text, choose an existing tags XML, use the provider as the Source (for example *iTunes WEB-DL*), set one delay for all of them, or reset their edits.
+- Double-click a cell to edit it. Enter saves and Esc cancels. Edited cells turn yellow, and **Reset edits** brings back the automatic values and the automatic order.
+- Drag a row to move it. Select several rows with Ctrl or Shift and they move together.
+- **Undo** and **Redo** (Ctrl+Z, Ctrl+Y) cover edits, moves, ticks, removed tracks and resets.
+- Right-click the selected rows to copy a cell, tick SYNC for only those rows, set a delay, type a Source text, use the provider as the Source (for example *iTunes WEB-DL*), remove them from the list (Del), or delete the files. Deleted files go to the Recycle Bin after a confirmation.
 
 <div align="center"><img src="docs/track-order.png" alt="Track order" width="900"></div>
 
@@ -143,11 +144,11 @@ D:\TAGS\
 └─ HMAX Source Tag.xml     → used for  Movie.2024.HMAX.WEB.es.srt
 ```
 
-Set the folder in **Settings → Source tags → Tags folder**. Every track whose file name contains a matching code gets that XML. New files in the folder are picked up when you come back to SubPicker or open Track order, or right away with **Scan**. The table lists each code with its XML; use **+ Add new…**, **Change…** or **Remove** to edit it by hand. A red row means its XML file is gone.
+Set the folder in **Settings → Source tags → Tags folder**. Every track whose file name contains a matching code gets that XML. Any code works, and so does the provider's name (`PLYR` or `Player`, `BluRay` for Blu-ray subtitles). New and renamed files in the folder are picked up when you come back to SubPicker or open Track order, or right away with **Scan**. The table lists each code with its XML; use **+ Add new…**, **Change…** or **Remove** to edit it by hand. A red row means its XML file is gone.
 
 #### b) Typed by hand
 
-You don't need an XML at all. Type any text into the SOURCE TAG cell, such as `iTunes WEB-DL`, or use *right-click → Type Source text* to set it on many tracks at once. At export SubPicker writes a valid Matroska tags file for you:
+You don't need an XML at all. Type any text into the SOURCE TAG cell, such as `iTunes WEB-DL`, or use *right-click → Source text…* to set it on many tracks at once. At export SubPicker writes a valid Matroska tags file for you:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -164,7 +165,7 @@ You don't need an XML at all. Type any text into the SOURCE TAG cell, such as `i
 
 #### c) From the provider name or an existing XML
 
-*Right-click → Use provider as Source* fills in the provider and release type (for example *iTunes WEB-DL*). *Right-click → Choose existing tags XML…* attaches a tags file you already have.
+*Right-click → Use provider as Source* fills in the provider and release type (for example *iTunes WEB-DL*). The **…** button in the SOURCE TAG cell attaches a tags file you already have, to all selected rows if the row is one of them.
 
 ### 6. Sync
 
@@ -219,7 +220,7 @@ You only need the tools for the features you use. Anything that isn't found can 
 
 | Tab | Options |
 |---|---|
-| General | Paths to mkvextract (mkvmerge is taken from the same folder), batchSync.py, alass, ffsubsync, 7-Zip and WinRAR, each with a ✔ or ✘. **Auto-detect tools** fills them in again. Also the subtitle site URL, username and password, and the default download folder. |
+| General | Paths to mkvextract (mkvmerge is taken from the same folder), batchSync.py, alass, ffsubsync, 7-Zip and WinRAR, each with a ✔ or ✘. **Auto-detect tools** fills them in again. The default sync tool (alass or ffsubsync). Also the subtitle site URL, username and password, and the default download folder. |
 | Source tags | The tags folder and the table of provider codes and their XML files. |
 | Themes | The colour theme. |
 

@@ -8,6 +8,66 @@ use std::path::PathBuf;
 extern "system" {
     fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
     fn GetActiveWindow() -> isize;
+    fn GetWindow(hwnd: isize, cmd: u32) -> isize;
+    fn GetWindowTextW(hwnd: isize, buf: *mut u16, n: i32) -> i32;
+    fn GetClassNameW(hwnd: isize, buf: *mut u16, n: i32) -> i32;
+    fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+    fn EnumThreadWindows(thread: u32, cb: extern "system" fn(isize, isize) -> i32, param: isize) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThreadId() -> u32;
+}
+
+#[repr(C)]
+#[allow(non_snake_case)]
+struct ShFileOpStructW {
+    hwnd: isize,
+    wFunc: u32,
+    pFrom: *const u16,
+    pTo: *const u16,
+    fFlags: u16,
+    fAnyOperationsAborted: i32,
+    hNameMappings: *mut std::ffi::c_void,
+    lpszProgressTitle: *const u16,
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHFileOperationW(op: *mut ShFileOpStructW) -> i32;
+}
+
+/// Move files to the Recycle Bin. Windows asks first if a file can only be deleted for good (e.g. on a network drive).
+pub fn recycle(paths: &[String]) {
+    let mut from: Vec<u16> = vec![];
+    for p in paths { from.extend(crate::services::short_arg(p).encode_utf16()); from.push(0); }
+    from.push(0);
+    // FO_DELETE; FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING
+    let mut op = ShFileOpStructW { hwnd: active(), wFunc: 3, pFrom: from.as_ptr(), pTo: std::ptr::null(), fFlags: 0x4 | 0x10 | 0x40 | 0x400 | 0x4000,
+        fAnyOperationsAborted: 0, hNameMappings: std::ptr::null_mut(), lpszProgressTitle: std::ptr::null() };
+    unsafe { SHFileOperationW(&mut op); }
+}
+
+extern "system" fn collect_window(hwnd: isize, param: isize) -> i32 {
+    unsafe { (*(param as *mut Vec<isize>)).push(hwnd); }
+    1
+}
+
+/// Make the dialog with this title an owned window of the other one: it stays in front of it and is minimized and
+/// restored together with it, so it can't get lost while it blocks the main window.
+pub fn own_window(title: &str, owner: &str) {
+    let mut all: Vec<isize> = vec![];
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), collect_window, &mut all as *mut Vec<isize> as isize); }
+    let text = |h: isize, class: bool| {
+        let mut b = [0u16; 256];
+        let n = unsafe { if class { GetClassNameW(h, b.as_mut_ptr(), 256) } else { GetWindowTextW(h, b.as_mut_ptr(), 256) } };
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
+    };
+    let find = |t: &str| all.iter().copied().find(|&h| text(h, false) == t && text(h, true) != "#32770");      // not a message box
+    let (Some(main), Some(dlg)) = (find(owner), find(title)) else { return };
+    // GW_OWNER = 4, GWLP_HWNDPARENT = -8
+    unsafe { if GetWindow(dlg, 4) != main { SetWindowLongPtrW(dlg, -8, main); } }
 }
 
 #[repr(C)]

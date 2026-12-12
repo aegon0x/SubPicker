@@ -398,6 +398,9 @@ impl App {
         if th::button(&mut bar, "Auto sort").clicked() { self.auto_sort(); }
         if th::button(&mut bar, "Reset edits").clicked() { self.reset_overrides(); }
         bar.add_space(8.0);
+        if th::button_ex(&mut bar, "Undo", false, !self.undo_list.is_empty(), 64.0).on_hover_text("Ctrl+Z").clicked() { self.undo(); }
+        if th::button_ex(&mut bar, "Redo", false, !self.redo_list.is_empty(), 64.0).on_hover_text("Ctrl+Y").clicked() { self.redo(); }
+        bar.add_space(8.0);
         if th::accent_button(&mut bar, "Sync…").clicked() { self.sync_dialog(); }
         bar.add_space(8.0);
         let info = self.order_info();
@@ -419,6 +422,11 @@ impl App {
         let mut editing = self.editing.take();
         let hold = self.track_hold.clone();
         let scroll = self.track_scroll.take();
+        // the menu only lists what applies to the selected rows
+        let picked: Vec<&core::Track> = rows.iter().filter(|t| tsel.contains(&t.path_key)).collect();
+        let m_synced = picked.iter().any(|t| !t.synced.is_empty());
+        let m_tagged = picked.iter().any(|t| !t.tags.is_empty());
+        let m_edited = picked.iter().any(|t| self.overrides.get(&t.path_key).map(|o| o.count() > 0).unwrap_or(false));
         let info = th::grid(&mut c, "tracks", &cols, rows.len(), 34.0, scroll, |ui, i, cells, rr, resp| {
             let t = &rows[i];
             let selected = tsel.contains(&t.path_key) || hold.as_ref().map(|h| h.armed && h.set.contains(&t.path_key)).unwrap_or(false);
@@ -491,24 +499,21 @@ impl App {
             if resp.double_clicked() { if let Some(pos) = pointer { if let Some(ci) = th::col_at(cells, pos.x) { ev_double = Some((i, ci)); } } }
             if resp.secondary_clicked() { if let Some(pos) = pointer { ev_menu = Some((i, th::col_at(cells, pos.x).unwrap_or(0))); } }
             resp.context_menu(|ui| {
-                ui.set_min_width(330.0);
+                ui.set_min_width(230.0);
                 let mut item = |ui: &mut Ui, text: &str, key: &'static str| { if ui.add(egui::Button::new(text).frame(false)).clicked() { menu_action = Some(key); ui.close_menu(); } };
                 item(ui, "Copy  (Ctrl+C)", "copy");
-                item(ui, "Copy track name", "copy_name");
-                item(ui, "Copy file name", "copy_file");
                 ui.separator();
-                item(ui, "Sync ticked tracks…", "sync");
-                item(ui, "Tick SYNC only for selected tracks", "sync_sel");
-                item(ui, "Tick SYNC for all tracks", "sync_all");
-                item(ui, "Undo sync", "undo_sync");
+                item(ui, "Tick SYNC only for these", "sync_sel");
+                if m_synced { item(ui, "Undo sync", "undo_sync"); }
+                item(ui, "Set delay…", "delay");
                 ui.separator();
-                item(ui, "Type Source text for selected tracks…", "src_text");
-                item(ui, "Choose existing tags XML for selected tracks…", "src_xml");
-                item(ui, "Use provider as Source  (e.g. \"iTunes WEB-DL\")", "src_prov");
-                item(ui, "Clear Source tag", "src_clear");
+                item(ui, "Source text…", "src_text");
+                item(ui, "Use provider as Source", "src_prov");
+                if m_tagged { item(ui, "Clear Source tag", "src_clear"); }
+                if m_edited { item(ui, "Reset edits", "reset"); }
                 ui.separator();
-                item(ui, "Set delay for selected tracks…", "delay");
-                item(ui, "Reset edits of selected tracks", "reset");
+                item(ui, "Remove from list  (Del)", "remove");
+                item(ui, "Delete file…", "delete");
             });
         }, |ci| { if T2[ci].0 == "sync" { header_sync = true; } });
 
@@ -540,31 +545,27 @@ impl App {
                 let key = self.track_rows[row].path_key.clone();
                 let set = if self.track_sel.contains(&key) && self.track_sel.len() > 1 && !mods.command && !mods.shift { self.selected_track_paths() } else { vec![key.clone()] };
                 if !(self.track_sel.contains(&key) && self.track_sel.len() > 1 && !mods.command && !mods.shift) { self.select_row_track(row, mods); }
-                self.track_hold = Some(Hold { row, time: now, pos: pointer.unwrap_or_default(), armed: false, drop: None, set, cancelled: mods.command || mods.shift });
+                if !mods.command && !mods.shift { self.track_hold = Some(Hold { row, time: now, pos: pointer.unwrap_or_default(), armed: false, drop: None, set, cancelled: false }); }
             }
         }
-        // hold / drag / drag-select
+        // press and move = drag the row(s) to a new place
         if let (Some(h), Some((inner, off))) = (&mut self.track_hold, info) {
             let n = self.track_rows.len();
-            let row_at = |y: f32| ((y - inner.top() + off) / 34.0).floor().max(0.0) as usize;
             if c.input(|i| i.pointer.primary_down()) {
                 let pos = pointer.unwrap_or(h.pos);
-                if !h.armed && !h.cancelled {
-                    if (pos - h.pos).length() > 5.0 { h.cancelled = true; }                  // moved before the hold time: drag-select
-                    else if now - h.time >= 0.25 { h.armed = true; } else { c.ctx().request_repaint_after(std::time::Duration::from_millis(260)); }
-                }
+                if !h.armed && (pos - h.pos).length() > 6.0 { h.armed = true; }       // a click with a slightly moving hand is not a drag
                 if h.armed {
-                    c.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                    if pos.y < inner.top() + 12.0 && off > 0.0 { self.track_scroll = Some((off - 34.0).max(0.0)); }
-                    else if pos.y > inner.bottom() - 16.0 { self.track_scroll = Some(off + 34.0); }
+                    c.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    // near the top / bottom edge: scroll, faster the further out the pointer is
+                    let dt = c.input(|i| i.stable_dt).min(0.05);
+                    let max_off = (n as f32 * 34.0 - inner.height()).max(0.0);
+                    let up = ((inner.top() + 34.0 - pos.y) / 34.0).clamp(0.0, 3.0);
+                    let down = ((pos.y - inner.bottom() + 34.0) / 34.0).clamp(0.0, 3.0);
+                    if (up > 0.0 && off > 0.0) || (down > 0.0 && off < max_off) { self.track_scroll = Some((off + (down - up) * 420.0 * dt).clamp(0.0, max_off)); }
                     let fy = (pos.y - inner.top() + off) / 34.0;
                     let d = if pos.y <= inner.top() { (off / 34.0) as usize } else { (fy.floor() as usize + if fy.fract() > 0.5 { 1 } else { 0 }).min(n) };
                     h.drop = Some(d.min(n));
                     c.ctx().request_repaint();
-                } else if h.cancelled && !mods.command && !mods.shift && n > 0 {
-                    let a = h.row;
-                    let b = row_at(pos.y).min(n - 1);
-                    self.track_sel = (a.min(b)..=a.max(b)).map(|k| self.track_rows[k].path_key.clone()).collect();
                 }
             } else {
                 let h = self.track_hold.take().unwrap();
@@ -577,6 +578,14 @@ impl App {
                 let y = inner.top() + d as f32 * 34.0 - off;
                 if y >= inner.top() - 2.0 && y <= inner.bottom() + 2.0 {
                     c.painter().with_clip_rect(grid_r).rect_filled(Rect::from_min_max(Pos2::new(inner.left(), y - 1.0), Pos2::new(inner.right(), y + 2.0)), 0.0, th::ACCENT());
+                }
+                // what is being dragged, next to the pointer
+                if let (Some(pos), Some(t)) = (pointer, self.track_rows.get(h.row)) {
+                    let txt = if h.set.len() > 1 { format!("{} tracks", h.set.len()) } else if t.name.is_empty() { t.lang.clone() } else { format!("{}  ·  {}", t.lang, t.name) };
+                    let r = Rect::from_min_size(pos + Vec2::new(14.0, 10.0), Vec2::new(th::text_width(&c, &txt, &th::bold()) + 20.0, 26.0));
+                    let p = c.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("track_drag")));
+                    p.rect_filled(r, CornerRadius::same(8), th::ACCENT());
+                    p.text(r.center(), Align2::CENTER_CENTER, txt, th::bold(), th::ON_ACCENT());
                 }
             }
         }
@@ -597,6 +606,10 @@ impl App {
             if !self.track_sel.contains(&k) { self.track_sel = [k].into_iter().collect(); self.track_anchor = Some(row); }
         }
         if let Some(a) = menu_action { self.track_menu(c.ctx(), a); }
+        if c.input(|i| i.key_pressed(egui::Key::Delete)) && c.ctx().memory(|m| m.focused().is_none()) && self.editing.is_none() && self.prompt.is_none() && self.settings.is_none() {
+            let sel = self.selected_track_paths();
+            self.remove_rows(&sel);
+        }
         // Ctrl+C on the list: the current column of the selected rows
         if c.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) && c.ctx().memory(|m| m.focused().is_none()) && self.editing.is_none() {
             let col = self.track_cur_col;
@@ -632,18 +645,15 @@ impl App {
         let sel = self.selected_track_paths();
         match a {
             "copy" => { let c = self.menu_col; self.copy_column(ctx, c); }
-            "copy_name" => self.copy_column(ctx, 4),
-            "copy_file" => self.copy_column(ctx, 11),
-            "sync" => self.sync_dialog(),
             "sync_sel" => self.set_sync(Some(sel)),
-            "sync_all" => self.set_sync(None),
             "undo_sync" => self.undo_sync(sel),
             "src_text" => self.ask_source_text(sel),
-            "src_xml" => self.choose_tags(sel),
             "src_prov" => self.source_from_provider(sel),
             "src_clear" => self.clear_tags(sel),
             "delay" => self.ask_delay(sel),
             "reset" => self.reset_rows(&sel),
+            "remove" => self.remove_rows(&sel),
+            "delete" => self.delete_files(&sel),
             _ => {}
         }
     }

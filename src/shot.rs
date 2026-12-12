@@ -31,6 +31,12 @@ fn parse(line: &str, q: &mut VecDeque<Step>) {
                 q.push_back(Step::Ev(vec![btn(p, b, false)])); q.push_back(Step::Wait(60));
             }
         }
+        Some(c @ ("down" | "move" | "up")) => {
+            let p = Pos2::new(f(1), f(2));
+            let mut ev = vec![Event::PointerMoved(p)];
+            if c != "move" { ev.push(btn(p, PointerButton::Primary, c == "down")); }
+            q.push_back(Step::Ev(ev)); q.push_back(Step::Wait(40));
+        }
         Some("hold") => {
             let (p, p2) = (Pos2::new(f(1), f(2)), Pos2::new(f(3), f(4)));
             q.push_back(Step::Ev(vec![Event::PointerMoved(p)])); q.push_back(Step::Wait(60));

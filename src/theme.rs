@@ -484,7 +484,7 @@ pub fn grid(
     let outer = ui.available_rect_before_wrap();
     let width = grid_width(cols, outer.width() - 12.0);
     let mut info = None;
-    egui::ScrollArea::horizontal().id_salt((id, "h")).auto_shrink([false, false]).show(ui, |ui| {
+    egui::ScrollArea::horizontal().id_salt((id, "h")).auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
         ui.set_min_width(width);
         // header
         let (hr, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::hover());
@@ -500,7 +500,7 @@ pub fn grid(
             cell_text(ui, tr, c.title, small_bold(), MUTED(), c.center);
         }
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let mut sa = egui::ScrollArea::vertical().id_salt((id, "v")).auto_shrink([false, false]);
+        let mut sa = egui::ScrollArea::vertical().id_salt((id, "v")).auto_shrink([false, false]).drag_to_scroll(false);
         if let Some(o) = scroll_to { sa = sa.vertical_scroll_offset(o.max(0.0)); }
         let out = sa.show_rows(ui, row_h, n, |ui, range| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;

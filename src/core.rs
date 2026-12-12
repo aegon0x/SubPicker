@@ -16,6 +16,9 @@ const PROVIDERS0: &[(&str, &str)] = &[
     ("hbo", "HBO"), ("roku", "Roku"), ("tubi", "Tubi"), ("mubi", "MUBI"), ("kinopoisk", "Kinopoisk"),
     ("ivi", "ivi"), ("okko", "Okko"), ("zee5", "ZEE5"), ("jc", "JioCinema"), ("hs", "Hotstar"),
     ("mi", "Mediaset Infinity"), ("hoop", "Hoopla"), ("hoopla", "Hoopla"), ("ma", "Movies Anywhere"),
+    ("plyr", "Player"), ("msi", "Mediaset Infinity"), ("osn", "OSN+"), ("osn+", "OSN+"), ("skytime", "SkyShowtime"), ("shahid", "Shahid"),
+    ("flmn", "Filmin"), ("bb", "Blockbuster"), ("arte", "Arte VOD"), ("tving", "TVING"), ("wavve", "Wavve"), ("rtve", "RTVE Play"),
+    ("timv", "TIMVision"), ("tctv", "TV+"), ("vld", "Videoland"), ("knpy", "Kanopy"), ("bfi", "BFI Player"), ("drkn", "Draken Film"),
 ];
 
 /// Provider codes -> names (learned names are added at run time)
@@ -179,35 +182,48 @@ pub fn provider_label(code: &str) -> String {
     p.iter().find(|(_, v)| v.to_lowercase() == low).map(|(_, v)| v.clone()).unwrap_or_else(|| code.trim().to_string())
 }
 
-pub fn known_provider(code: &str) -> bool {
-    let low = code.trim().to_lowercase();
-    let p = PROVIDERS.read().unwrap();
-    p.iter().any(|(k, v)| *k == low || v.to_lowercase() == low)
+/// Compare key for provider codes / names: "Blu-ray" = "BluRay", "OSN+" = "osn"
+pub fn tag_key(code: &str) -> String {
+    let k: String = code.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    if k.is_empty() { code.trim().to_lowercase() } else { k }
 }
 
+/// Keys a subtitle's source tag is looked up by, most specific first: the code in its name, the provider's name, its other codes
 pub fn provider_keys(s: &Sub) -> Vec<String> {
-    let mut keys: Vec<String> = vec![s.provider.to_lowercase()];
-    let mut add = |k: String| if !keys.contains(&k) { keys.push(k) };
-    if let Some(raw) = provider_code(&stem(&s.name)) { if !raw.is_empty() { add(raw.to_lowercase()); } }
-    for (k, v) in PROVIDERS.read().unwrap().iter() { if *v == s.provider { add(k.clone()); } }
-    if s.provider == "Blu-ray" { add("bluray".into()); add("blu-ray".into()); add("bd".into()); }
+    let mut keys: Vec<String> = vec![];
+    let mut add = |k: &str| { let k = tag_key(k); if !k.is_empty() && !keys.contains(&k) { keys.push(k) } };
+    if s.provider == "Blu-ray" { add("bluray"); add("bd"); return keys; }
+    if let Some(raw) = provider_code(&stem(&s.name)) { add(&raw); }
+    add(&s.provider);
+    for (k, v) in PROVIDERS.read().unwrap().iter() { if *v == s.provider { add(k); } }
     keys
 }
 
-/// '<code> Source Tag.xml' files -> ([(code, path)] for known providers, [names not recognised])
-pub fn scan_tags_dir(folder: &str) -> (Vec<(String, String)>, Vec<String>) {
-    let mut found = vec![];
-    let mut unknown = vec![];
-    let Ok(rd) = std::fs::read_dir(folder) else { return (found, unknown) };
+/// All '<code> Source Tag.xml' files of a folder: [(code, path)]
+pub fn scan_tags_dir(folder: &str) -> Vec<(String, String)> {
+    let Ok(rd) = std::fs::read_dir(folder) else { return vec![] };
     let mut names: Vec<String> = rd.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
     names.sort();
-    for fname in names {
-        if let Some(c) = TAG_FILE_RE.captures(&fname) {
-            let code = c[1].trim().to_string();
-            if known_provider(&code) { found.push((code, join(folder, &fname))); } else { unknown.push(code); }
+    names.iter().filter_map(|f| TAG_FILE_RE.captures(f).map(|c| (c[1].trim().to_string(), join(folder, f)))).collect()
+}
+
+/// Bring the code -> XML table up to date with the tags folder. Entries whose file still exists are never changed;
+/// an entry whose XML was renamed or deleted takes the new file. Returns the codes that were added or repaired.
+pub fn merge_tag_files(table: &mut Vec<(String, String)>, folder: &str) -> Vec<String> {
+    let mut changed = vec![];
+    for (code, path) in scan_tags_dir(folder) {
+        let k = tag_key(&code);
+        match table.iter_mut().find(|(c, _)| tag_key(c) == k) {
+            Some(e) => if !exists_file(&e.1) { e.1 = path; changed.push(code); },
+            None => { table.push((code.clone(), path)); changed.push(code); }
         }
     }
-    (found, unknown)
+    // a renamed file leaves its old entry behind ("Player" -> "PLYR"): drop it when the same provider has a working one
+    if !changed.is_empty() {
+        let good: BTreeSet<String> = table.iter().filter(|(_, p)| exists_file(p)).map(|(c, _)| provider_label(c)).collect();
+        table.retain(|(c, p)| exists_file(p) || !good.contains(&provider_label(c)));
+    }
+    changed
 }
 
 // ------------------------------------------------------------ languages
@@ -596,4 +612,48 @@ pub struct Track {
     pub default: bool,
     pub delay: i64,
     pub i: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sub(name: &str) -> Sub { Sub::new(&format!("Z:\\none\\{name}")) }
+    fn dir(files: &[&str]) -> String {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!("subpicker_test_{}_{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in files { std::fs::write(d.join(f), "x").unwrap(); }
+        d.to_string_lossy().to_string()
+    }
+    fn tag_for(table: &[(String, String)], name: &str) -> String {
+        let keys = provider_keys(&sub(name));
+        keys.iter().find_map(|k| table.iter().find(|(c, _)| tag_key(c) == *k)).map(|(_, p)| file_name(p)).unwrap_or_default()
+    }
+
+    #[test]
+    fn every_source_tag_file_is_found() {
+        let d = dir(&["PLYR Source Tag.xml", "BluRay Source Tag.xml", "OSN+ Source Tag.xml", "XYZ Source Tag.xml", "iTunes Source Tag.xml", "Global Tags.xml", "NORDiC Source Tag.txt"]);
+        let mut t = vec![];
+        assert_eq!(merge_tag_files(&mut t, &d).len(), 5);
+        assert_eq!(tag_for(&t, "Rebelia.2026.PLYR.WEB.pl.srt"), "PLYR Source Tag.xml");
+        assert_eq!(tag_for(&t, "Film.2026.1080p.BluRay.REMUX.AVC-X_track6_[eng].srt"), "BluRay Source Tag.xml");
+        assert_eq!(tag_for(&t, "Film.2026.OSN.WEB.ar.srt"), "OSN+ Source Tag.xml");
+        assert_eq!(tag_for(&t, "Film.2026.XYZ.WEB-DL.en.srt"), "XYZ Source Tag.xml");
+        assert_eq!(tag_for(&t, "Film.2026.iT.WEB.en.srt"), "iTunes Source Tag.xml");
+        assert_eq!(tag_for(&t, "Film.2026.NF.WEB.en.srt"), "");
+        assert!(merge_tag_files(&mut t, &d).is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn renamed_tag_files_are_repaired() {
+        let d = dir(&["CGO Source Tag.xml", "PLYR Source Tag.xml", "NF Source Tag.xml"]);
+        let mut t: Vec<(String, String)> = vec![("CGO".into(), join(&d, "CosmoGo Source Tag.xml")), ("Player".into(), join(&d, "Player Source Tag.xml")), ("nf".into(), join(&d, "NF Source Tag.xml"))];
+        merge_tag_files(&mut t, &d);
+        assert!(t.iter().all(|(_, p)| exists_file(p)), "{t:?}");
+        assert_eq!(t.len(), 3);
+        assert_eq!(tag_for(&t, "F.CGO.WEB.en-GB.srt"), "CGO Source Tag.xml");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

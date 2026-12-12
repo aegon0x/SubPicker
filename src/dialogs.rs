@@ -7,7 +7,7 @@ use crate::win;
 use egui::{Align, Align2, Color32, Context, CornerRadius, Layout, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportId};
 use regex::Regex;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 // ------------------------------------------------------------------ dialog states
@@ -82,12 +82,23 @@ fn viewport(ctx: &Context, id: &str, title: &str, pos: Pos2, w: f32, h: f32, ico
         return false;
     }
     let b = ViewportBuilder::default().with_title(title).with_inner_size([w, h]).with_min_inner_size([w.min(420.0), h.min(280.0)])
-        .with_position(pos).with_icon(icon.clone()).with_taskbar(!modal);
+        .with_position(pos).with_icon(icon.clone()).with_taskbar(!modal).with_minimize_button(false);
     ctx.show_viewport_immediate(ViewportId::from_hash_of(id), b, |ctx, _class| {
+        win::own_window(title, if id == "tagedit" { "Settings" } else { "SubPicker" });
         crate::shot::save(ctx);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th::BG())).show(ctx, |ui| body(ui));
         ctx.input(|i| i.viewport().close_requested())
     })
+}
+
+/// Bring the window that blocks the main one back (also when something minimized it)
+pub fn raise_modal(ctx: &Context) {
+    for id in ["settings", "tagedit", "progress"] {
+        let v = ViewportId::from_hash_of(id);
+        if !ctx.input(|i| i.raw.viewports.contains_key(&v)) { continue; }
+        ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Focus);
+    }
 }
 
 /// Dialog layout inside the window: 14 margin, title (40 high), card body, footer (buttons never scroll away)
@@ -142,11 +153,12 @@ impl App {
 
     // ================================================================ settings
     pub fn open_settings(&mut self) {
-        let rows: [(&str, &str, &str); 13] = [
+        let rows: [(&str, &str, &str); 15] = [
             ("TOOLS", "", ""),
             ("mkvextract (MKVToolNix)", "mkvextract", "file"), ("batchsync.py", "batchsync", "file"),
             ("alass", "alass", "file"), ("ffsubsync", "ffsubsync", "file"),
             ("7-Zip (7z.exe)", "sevenzip", "file"), ("WinRAR (WinRAR.exe)", "winrar", "file"),
+            ("SYNC", "", ""), ("Default sync tool", "sync_tool", "tool"),
             ("SUBTITLE SITE", "", ""),
             ("Site URL", "site_url", ""), ("Username", "site_user", ""), ("Password", "site_pass", "pw"),
             ("FOLDERS", "", ""), ("Default download folder", "download_dir", "dir"),
@@ -176,7 +188,7 @@ impl App {
                     if th::button(ui, "Auto-detect tools").clicked() {
                         let det = Cfg::defaults();
                         for f in d.fields.iter_mut() {
-                            if let Some(Value::String(v)) = det.get(f.1) { if !v.is_empty() && !f.1.starts_with("site") && f.1 != "download_dir" { f.3 = v.clone(); if f.2 == "file" { f.4 = Some(true); } } }
+                            if let Some(Value::String(v)) = det.get(f.1) { if !v.is_empty() && f.2 == "file" { f.3 = v.clone(); f.4 = Some(true); } }
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -375,7 +387,9 @@ impl App {
         let mut new_dir = core::join(&core::dir_of(&full), &stem);
         if core::exists_file(&new_dir) { new_dir += " Subs"; }
         let pos = self.dlg_pos(&self.bus_ctx());
-        self.extract = Some(ExtractDlg { pos, mkv, stem, dest: new_dir.clone(), new_dir, items, extract });
+        // with a folder open the tracks are added to it
+        let dest = if self.folder.is_empty() { new_dir.clone() } else { self.folder.clone() };
+        self.extract = Some(ExtractDlg { pos, mkv, stem, dest, new_dir, items, extract });
     }
 
     fn extract_window(&mut self, ctx: &Context) {
@@ -697,7 +711,6 @@ impl App {
         if !core::exists_file(&reff) { win::error("Reference file not found."); return; }
         let d = self.sync.as_mut().unwrap();
         if d.ref_mode == "file" { self.cfg.set("ref_dir", &core::dir_of(&std::path::absolute(&reff).map(|p| p.to_string_lossy().to_string()).unwrap_or(reff.clone()))); }
-        self.cfg.set("sync_tool", &d.tool);
         self.cfg.set("sync_method", &d.method);
         let _ = self.cfg.save();
         let jobs: Vec<Track> = d.targets.iter().filter(|t| !core::eq_ic(&t.src, &reff)).cloned().collect();
@@ -880,6 +893,11 @@ fn settings_general(ui: &mut Ui, d: &mut SettingsDlg) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             row_label(ui, f.0, lw);
+            if f.2 == "tool" {
+                if f.3 != "ffsubsync" { f.3 = "alass".into(); }
+                th::seg(ui, &mut f.3, &[("alass", "alass".into()), ("ffsubsync", "ffsubsync".into())]);
+                return;
+            }
             let extra = match f.2 { "file" | "dir" => 6.0 + th::btn_w(ui, "Browse…", false) + 28.0, _ => 28.0 };
             let w = (ui.available_width() - extra).max(150.0);
             th::field(ui, &mut f.3, w, "", f.2 == "pw", th::base());
@@ -905,13 +923,9 @@ fn settings_tags(ui: &mut Ui, d: &mut SettingsDlg) {
     let scan = |d: &mut SettingsDlg, quiet: bool| {
         let dir = d.tags_dir.trim().to_string();
         if !core::exists_dir(&dir) { if !quiet { win::warn("Choose an existing tags folder first."); } return; }
-        let (found, unknown) = core::scan_tags_dir(&dir);
-        let have: HashSet<String> = d.tags.iter().map(|(k, _)| k.to_lowercase()).collect();
-        let mut added = 0;
-        for (k, v) in found { if !have.contains(&k.to_lowercase()) { d.tags.push((k, v)); added += 1; } }
-        if !quiet {
-            win::info(&(format!("{added} new source tag file(s) added.") + &(if !unknown.is_empty() { format!("\n\nNot recognised (use Add new to set them):\n{}", unknown.join(", ")) } else { String::new() })));
-        }
+        let added = core::merge_tag_files(&mut d.tags, &dir);
+        d.cur = None;
+        if !quiet { win::info(&if added.is_empty() { "No new source tag files.".to_string() } else { format!("{} source tag file(s) added:\n{}", added.len(), added.join(", ")) }); }
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -924,7 +938,7 @@ fn settings_tags(ui: &mut Ui, d: &mut SettingsDlg) {
         if th::button(ui, "Scan").clicked() { scan(d, false); }
     });
     ui.add_space(6.0);
-    th::wrap_muted(ui, "Files named \"<code> Source Tag.xml\" (e.g. \"iT Source Tag.xml\", \"MEGOGO Source Tag.xml\") are matched to providers automatically. The code is what appears in subtitle names (FLMN, iT, NF…).", th::small());
+    th::wrap_muted(ui, "Files named \"<code> Source Tag.xml\" (e.g. \"iT Source Tag.xml\", \"MEGOGO Source Tag.xml\") are matched to subtitles automatically. The code is the one in subtitle names (FLMN, iT, NF…) or the provider's name.", th::small());
     ui.add_space(8.0);
     // table
     d.tags.sort_by_key(|(k, _)| k.to_lowercase());

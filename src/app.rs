@@ -35,7 +35,7 @@ impl Bus {
 }
 
 /// Track edits made on the Track order page
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Ov {
     pub lang: Option<String>,
     pub name: Option<String>,
@@ -65,7 +65,11 @@ pub struct DlRow { pub level: u8, pub root: String, pub sub: String, pub text: S
 
 pub struct PickRow { pub group: bool, pub base: String, pub s: Option<usize>, pub has_prim: bool, pub provs: Vec<String> }
 
-/// Press & hold (250 ms) then drag = reorder (provider list and track list)
+/// Everything Undo / Redo brings back: track edits, order, SYNC ticks and which subtitles are selected
+#[derive(Clone, Default, PartialEq)]
+pub struct Snap { overrides: HashMap<String, Ov>, order: Option<Vec<String>>, no_sync: HashSet<String>, sel: HashMap<String, bool> }
+
+/// A row being dragged to a new place (provider list: press & hold first; track list: press and move)
 #[derive(Clone)]
 pub struct Hold { pub row: usize, pub time: f64, pub pos: Pos2, pub armed: bool, pub drop: Option<usize>, pub set: Vec<String>, pub cancelled: bool }
 
@@ -138,6 +142,10 @@ pub struct App {
     pub after: Option<After>,
     pub drop_cache: HashMap<String, Vec<u8>>,
     pub pending_pick_sel: Option<(HashSet<usize>, usize)>,
+    pub undo_list: Vec<Snap>,
+    pub redo_list: Vec<Snap>,
+    last_snap: Snap,
+    snap_rebase: bool,      // the next refresh is not an edit (undo, redo, files loaded / added / deleted)
     dirty: bool,
     was_focused: bool,
     start_arg: Option<String>,
@@ -172,7 +180,7 @@ impl App {
             view: "all".into(), sort_mode: "missing".into(), pick_rows: vec![], pick_selected: HashSet::new(), pick_anchor: None, prov_hold: None,
             track_rows: vec![], track_sel: HashSet::new(), track_anchor: None, track_cur_col: 0, track_hold: None, track_scroll: None, menu_col: 0, editing: None,
             settings: None, extract: None, sync: None, task: None, progress: None, prompt: None, after: None,
-            drop_cache: HashMap::new(), pending_pick_sel: None, dirty: false, was_focused: true, start_arg: start,
+            drop_cache: HashMap::new(), pending_pick_sel: None, undo_list: vec![], redo_list: vec![], last_snap: Snap::default(), snap_rebase: true, dirty: false, was_focused: true, start_arg: start,
         }
     }
 
@@ -304,6 +312,7 @@ impl App {
         chosen.sort_by(|&a, &b| key(&self.subs[a]).cmp(&key(&self.subs[b])));
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut out = vec![];
+        let tag_table = self.tag_table();
         for (i, &si) in chosen.iter().enumerate() {
             let s = &self.subs[si];
             let (vr, rtitle, rk) = core::region_info(s);
@@ -317,7 +326,7 @@ impl App {
             if n > 0 { parts.push(if n == 1 { "Alternate".into() } else { format!("Alternate {n}") }); }
             let mut t = Track {
                 path_key: s.path.clone(), sub: s.clone(), lang: s.tag.clone(), name: parts.join(" / "), sdh: s.is_sdh(), forced: s.is_forced(),
-                default: false, delay: 0, tags: self.auto_tag(s), synced: String::new(), src: String::new(), i,
+                default: false, delay: 0, tags: core::provider_keys(s).iter().find_map(|k| tag_table.get(k)).cloned().unwrap_or_default(), synced: String::new(), src: String::new(), i,
             };
             if let Some(ov) = self.overrides.get(&s.path) {
                 if let Some(v) = &ov.lang { t.lang = v.clone(); }
@@ -343,34 +352,87 @@ impl App {
 
     pub fn track_of(&self, path: &str) -> Option<Track> { self.tracks().into_iter().find(|t| t.path_key == path) }
 
-    pub fn auto_tag(&self, s: &Sub) -> String {
+    /// Source tag XMLs that exist: compare key of the provider code -> path
+    fn tag_table(&self) -> HashMap<String, String> {
         let mut table: HashMap<String, String> = HashMap::new();
-        for (k, v) in self.cfg.map("source_tags") { table.entry(k.to_lowercase()).or_insert(v); }
-        for k in core::provider_keys(s) {
-            if let Some(p) = table.get(&k) { if !p.is_empty() && core::exists_file(p) { return p.clone(); } }
-        }
-        String::new()
+        for (k, v) in self.cfg.map("source_tags") { if core::exists_file(&v) { table.entry(core::tag_key(&k)).or_insert(v); } }
+        table
     }
 
-    /// Pick up new '<code> Source Tag.xml' files from the tags folder (never overwrites). true = something added.
+    /// Pick up new or renamed '<code> Source Tag.xml' files from the tags folder. true = something changed.
     pub fn merge_tags_dir(&mut self) -> bool {
         let dir = self.cfg.get("tags_dir");
         if dir.is_empty() || !core::exists_dir(&dir) { return false; }
         let mut table = self.cfg.map("source_tags");
-        let have: HashSet<String> = table.iter().map(|(k, _)| k.to_lowercase()).collect();
-        let (found, _) = core::scan_tags_dir(&dir);
-        let add: Vec<(String, String)> = found.into_iter().filter(|(k, _)| !have.contains(&k.to_lowercase())).collect();
+        let add = core::merge_tag_files(&mut table, &dir);
         if add.is_empty() { return false; }
-        table.extend(add.iter().cloned());
         self.cfg.set_map("source_tags", &table);
         let _ = self.cfg.save();
-        self.status_note = Some(format!("New source tag file(s) found in the tags folder: {}", add.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ")));
+        self.status_note = Some(format!("New source tag files found in the tags folder: {}{}", add.iter().take(8).cloned().collect::<Vec<_>>().join(", "), if add.len() > 8 { format!(" and {} more", add.len() - 8) } else { String::new() }));
         true
     }
 
     pub fn refresh(&mut self) { self.dirty = true; }
 
+    // ---------------------------------------------------------------- undo / redo
+    fn snap(&self) -> Snap {
+        Snap { overrides: self.overrides.iter().filter(|(_, o)| o.count() > 0).map(|(k, v)| (k.clone(), v.clone())).collect(),
+               order: self.manual_order.clone(), no_sync: self.no_sync.clone(), sel: self.sel.clone() }
+    }
+
+    /// Every edit ends in a refresh: if the state differs from the last one, the last one becomes an undo step
+    fn record_undo(&mut self) {
+        let now = self.snap();
+        if std::mem::take(&mut self.snap_rebase) { self.last_snap = now; return; }
+        if now == self.last_snap { return; }
+        self.undo_list.push(std::mem::replace(&mut self.last_snap, now));
+        if self.undo_list.len() > 200 { self.undo_list.remove(0); }
+        self.redo_list.clear();
+    }
+
+    fn restore(&mut self, s: Snap) {
+        self.overrides = s.overrides;
+        self.manual_order = s.order;
+        self.no_sync = s.no_sync;
+        for (k, v) in s.sel { if let Some(x) = self.sel.get_mut(&k) { *x = v; } }       // files added since then keep their tick
+        self.snap_rebase = true;
+        self.refresh();
+    }
+    pub fn undo(&mut self) { if let Some(s) = self.undo_list.pop() { let now = self.snap(); self.redo_list.push(now); self.restore(s); } }
+    pub fn redo(&mut self) { if let Some(s) = self.redo_list.pop() { let now = self.snap(); self.undo_list.push(now); self.restore(s); } }
+
+    /// Take tracks out of the list (same as unticking them on Pick subtitles)
+    pub fn remove_rows(&mut self, paths: &[String]) {
+        if paths.is_empty() { return; }
+        for p in paths { self.sel.insert(p.clone(), false); }
+        self.refresh();
+        self.status_note = Some(format!("Removed {} from the list. The files are still on disk, and Undo brings them back.", if paths.len() == 1 { "1 track".into() } else { format!("{} tracks", paths.len()) }));
+    }
+
+    /// Move subtitle files to the Recycle Bin, after asking
+    pub fn delete_files(&mut self, paths: &[String]) {
+        if paths.is_empty() { return; }
+        if self.sync.as_ref().map(|s| s.running).unwrap_or(false) { win::info("Wait until the sync has finished."); return; }
+        let names: Vec<String> = paths.iter().take(10).map(|p| core::file_name(p)).collect();
+        let more = if paths.len() > 10 { format!("\n… and {} more", paths.len() - 10) } else { String::new() };
+        if !win::yes_no(&format!("Move {} to the Recycle Bin?\n\n{}{more}", if paths.len() == 1 { "this subtitle file".into() } else { format!("these {} subtitle files", paths.len()) }, names.join("\n"))) { return; }
+        win::recycle(paths);
+        let (gone, left): (Vec<String>, Vec<String>) = paths.iter().cloned().partition(|p| !core::exists_file(p));
+        let set: HashSet<String> = gone.iter().cloned().collect();
+        self.subs.retain(|s| !set.contains(&s.path));
+        for p in &gone { self.sel.remove(p); self.overrides.remove(p); self.no_sync.remove(p); }
+        if let Some(o) = &mut self.manual_order { o.retain(|p| !set.contains(p)); }
+        let here: HashSet<String> = self.subs.iter().map(|s| s.provider.clone()).collect();
+        self.prov_order.retain(|p| here.contains(p));
+        if self.prov_filter.as_ref().map(|f| !here.contains(f)).unwrap_or(false) { self.prov_filter = None; }
+        self.snap_rebase = true;
+        self.refresh();
+        if !gone.is_empty() { self.status_note = Some(format!("{} moved to the Recycle Bin.", if gone.len() == 1 { "1 file".into() } else { format!("{} files", gone.len()) })); }
+        if !left.is_empty() { win::warn(&format!("Could not delete:\n\n{}", left.iter().take(8).map(|p| core::file_name(p)).collect::<Vec<_>>().join("\n"))); }
+    }
+
     fn do_refresh(&mut self) {
+        self.record_undo();
         self.rebuild_pick();
         if let Some((keep, n)) = self.pending_pick_sel.take() { if self.pick_rows.len() == n { self.pick_selected = keep; } }
         self.track_rows = self.tracks();
@@ -428,6 +490,7 @@ impl App {
     pub fn reset_overrides(&mut self) {
         if self.overrides.values().any(|o| o.synced.is_some()) && !win::yes_no("This also forgets the synced copies (the files stay on disk). Continue?") { return; }
         self.overrides.clear();
+        self.manual_order = None;           // the order too
         self.refresh();
     }
 
@@ -451,6 +514,10 @@ impl App {
 
     pub fn commit_edit(&mut self, path: &str, key: &str, v: &str) {
         let v = v.trim().to_string();
+        if let Some(t) = self.track_of(path) {          // nothing changed: not an edit
+            let cur = match key { "lang" => t.lang, "tags" => t.tags, "delay" => if t.delay == 0 { String::new() } else { t.delay.to_string() }, _ => t.name };
+            if cur == v { return; }
+        }
         let p = vec![path.to_string()];
         match key {
             "delay" => {
@@ -524,6 +591,7 @@ impl App {
         let mut present: Vec<String> = vec![];
         for s in &self.subs { if !present.contains(&s.provider) { present.push(s.provider.clone()); } }
         present.sort();
+        self.snap_rebase = true;
         if keep {
             for p in &present { if !self.prov_order.contains(p) { self.prov_order.push(p.clone()); } }
             for p in &present { self.prov_on.entry(p.clone()).or_insert(true); }
@@ -531,6 +599,8 @@ impl App {
             self.refresh();
             return;
         }
+        self.undo_list.clear();
+        self.redo_list.clear();
         self.overrides.clear();
         self.no_sync.clear();
         self.manual_order = None;
@@ -680,7 +750,10 @@ impl App {
                     if let Some(d) = &mut self.task { d.done = true; d.prog = if ok { 100.0 } else { 0.0 }; }
                     let got: Vec<String> = outs.into_iter().filter(|f| core::exists_file(f)).collect();
                     if !got.is_empty() {
-                        if into_open { let f = self.folder.clone(); self.load_folder(&f, true, &got, false); } else { self.load_folder(&out_dir, false, &got, false); }
+                        // a folder is already open: the new tracks join it (copied there when they were saved somewhere else)
+                        if into_open { let f = self.folder.clone(); self.load_folder(&f, true, &got, false); }
+                        else if !self.folder.is_empty() { self.add_files(Some(got)); }
+                        else { self.load_folder(&out_dir, false, &got, false); }
                         self.show_page("pick");
                     }
                 }
@@ -783,6 +856,12 @@ impl eframe::App for App {
             }
             self.on_drop(dropped);
         }
+        // Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z), unless a text field has the keyboard
+        if matches!(self.page.as_str(), "pick" | "order") && !self.modal_open() && self.editing.is_none() && ctx.memory(|m| m.focused().is_none()) {
+            let cmd = egui::Modifiers::COMMAND;
+            let (redo, undo) = ctx.input_mut(|i| (i.consume_key(cmd | egui::Modifiers::SHIFT, egui::Key::Z) || i.consume_key(cmd, egui::Key::Y), i.consume_key(cmd, egui::Key::Z)));
+            if redo { self.redo(); } else if undo { self.undo(); }
+        }
         if self.dirty { self.dirty = false; self.do_refresh(); }
 
         self.header(ctx);
@@ -806,7 +885,8 @@ impl eframe::App for App {
             let screen = ctx.screen_rect();
             egui::Area::new(egui::Id::new("modal_block")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
                 ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(70));
-                ui.allocate_rect(screen, Sense::click_and_drag());
+                // clicking the blocked window brings the dialog back to the front
+                if ui.allocate_rect(screen, Sense::click_and_drag()).clicked() { crate::dialogs::raise_modal(ctx); }
             });
         }
         self.show_dialogs(ctx);
