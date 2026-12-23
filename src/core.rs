@@ -264,11 +264,11 @@ pub fn parse_lang(stem: &str) -> (String, BTreeSet<String>) {
     }
     let last_tok = toks[toks.len() - 1];
     let mut last = last_tok.rsplit('_').next().unwrap_or(last_tok).to_string();     // ..._track3_[eng] -> [eng]
-    for c in BRACKET_RE.captures_iter(&last) {
-        let w = c[1].to_lowercase();
-        if FLAG_WORDS.contains(&w.as_str()) { flags.insert(w); }
-    }
-    last = FLAG_BRACKET_RE.replace_all(&last, "").to_string();
+    // [hi] is Hindi when no other language is named (..._track18_[hi]); next to one it means hearing impaired ([en][hi])
+    let words: Vec<String> = BRACKET_RE.captures_iter(&last).map(|c| c[1].to_lowercase()).collect();
+    let hindi = words.iter().any(|w| w == "hi") && words.iter().all(|w| FLAG_WORDS.contains(&w.as_str()));
+    for w in words { if FLAG_WORDS.contains(&w.as_str()) && !(hindi && w == "hi") { flags.insert(w); } }
+    last = FLAG_BRACKET_RE.replace_all(&last, |c: &regex::Captures| if hindi && c[0].eq_ignore_ascii_case("[hi]") { c[0].to_string() } else { String::new() }).to_string();
     last = last.trim_matches(['[', ']', '(', ')', ' ']).to_string();
     last = DUP_SUFFIX_RE.replace(&last, "").to_string();                            // duplicate suffix "-1" (keeps es-419)
     if !LANG_TAG_RE.is_match(&last) { return ("und".into(), flags); }
@@ -670,6 +670,18 @@ mod tests {
         t.push(("BluRay".into(), join(&d, "BluRay Source Tag.xml")));       // also not when the table has one
         assert_eq!(tag_for(&t, "Film.2026.1080p.BluRay.REMUX.AVC-X_track6_[eng].srt"), "");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn hi_in_brackets_is_hindi_unless_another_language_is_named() {
+        let p = |n: &str| { let (t, f) = parse_lang(&stem(n)); (t, f.into_iter().collect::<Vec<_>>().join(",")) };
+        let x = |t: &str, f: &str| (t.to_string(), f.to_string());
+        assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track18_[hi].srt"), x("hi", ""));
+        assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track18_[hi][sdh].srt"), x("hi", "sdh"));
+        assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track3_[en][hi].srt"), x("en", "hi"));
+        assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track3_[en][sdh].srt"), x("en", "sdh"));
+        assert_eq!(p("Show.2026.iT.WEB.hi.srt"), x("hi", ""));
+        assert_eq!(p("Show.2026.iT.WEB.en.sdh.srt"), x("en", "sdh"));
     }
 
     #[test]
