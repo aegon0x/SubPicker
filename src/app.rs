@@ -896,9 +896,15 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     // brand
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, bar_h), Sense::hover());
+                    let name = ui.painter().layout_no_wrap("SubPicker".into(), th::title(), th::FG());
+                    let ver = ui.painter().layout_no_wrap(format!("v{}", env!("CARGO_PKG_VERSION")), th::small(), th::MUTED());
+                    let w = (42.0 + name.size().x + 6.0 + ver.size().x + 4.0).max(150.0);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, bar_h), Sense::hover());
                     th::logo(ui, Rect::from_center_size(Pos2::new(r.left() + 16.0, r.center().y), Vec2::splat(32.0)));
-                    ui.painter().text(Pos2::new(r.left() + 42.0, r.center().y), egui::Align2::LEFT_CENTER, "SubPicker", th::title(), th::FG());
+                    let np = Pos2::new(r.left() + 42.0, r.center().y - name.size().y / 2.0);
+                    let vp = Pos2::new(np.x + name.size().x + 6.0, np.y + name.size().y - ver.size().y - 1.0);
+                    ui.painter().galley(np, name, th::FG());
+                    ui.painter().galley(vp, ver, th::MUTED());
                     ui.add_space(14.0);
                     // tabs
                     let n_order = if self.subs.is_empty() { None } else { Some(self.track_rows.len()) };
