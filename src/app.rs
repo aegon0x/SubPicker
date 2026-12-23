@@ -223,6 +223,7 @@ impl App {
             for &i in items {
                 let s = &self.subs[i];
                 if s.is_forced() && s.base != "en" { continue; }            // forced subs: only English is ticked by default
+                if s.is_dub() { continue; }                                 // subtitles for the dubbed audio: ticked by hand
                 let key = (s.tag.to_lowercase(), s.is_sdh(), s.is_forced());
                 if seen.contains(&key) { continue; }
                 if s.provider != best {
@@ -308,7 +309,7 @@ impl App {
         let key = |s: &Sub| {
             let (vr, _, rk) = core::region_info(s);
             (s.base != "en", core::family(&s.base).to_lowercase(), if s.base == "yue" { 100 } else { 0 } + vr, rk,
-             (s.is_sdh() as i32) + 2 * (s.is_forced() as i32), prank.get(s.provider.as_str()).copied().unwrap_or(99), s.name.to_lowercase())
+             (s.is_sdh() as i32) + 2 * (s.is_forced() as i32) + 4 * (s.is_dub() as i32), prank.get(s.provider.as_str()).copied().unwrap_or(99), s.name.to_lowercase())
         };
         let mut chosen = self.chosen();
         chosen.sort_by(|&a, &b| key(&self.subs[a]).cmp(&key(&self.subs[b])));
@@ -318,12 +319,13 @@ impl App {
         for (i, &si) in chosen.iter().enumerate() {
             let s = &self.subs[si];
             let (vr, rtitle, rk) = core::region_info(s);
-            let gk = format!("{}|{}|{}|{}|{}", s.base, vr, rk, s.is_sdh(), s.is_forced());
+            let gk = format!("{}|{}|{}|{}|{}|{}", s.base, vr, rk, s.is_sdh(), s.is_forced(), s.is_dub());
             let n = *seen.get(&gk).unwrap_or(&0);
             seen.insert(gk, n + 1);
             let mut parts: Vec<String> = vec![];
             if s.is_forced() { parts.push("Forced".into()); }
             if s.is_sdh() { parts.push("SDH".into()); }
+            if s.is_dub() { parts.push("Dubbed".into()); }
             if !rtitle.is_empty() { parts.push(rtitle); }
             if n > 0 { parts.push(if n == 1 { "Alternate".into() } else { format!("Alternate {n}") }); }
             let mut t = Track {

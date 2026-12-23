@@ -35,7 +35,7 @@ pub fn provider_set(code_lower: &str, name: &str) {
 
 pub const DEFAULT_PRIORITY: &[&str] = &["iTunes", "Blu-ray", "MEGOGO", "Netflix", "Amazon", "Disney+", "Apple TV+", "Max",
     "HBO Max", "Viaplay", "CGO", "Movistar+"];
-pub const FLAG_WORDS: &[&str] = &["sdh", "cc", "forced", "full", "signs"];       // "hi" is Hindi, never hearing impaired
+pub const FLAG_WORDS: &[&str] = &["sdh", "cc", "forced", "full", "signs", "dub"];   // dub: Netflix subtitles for the dubbed audio       // "hi" is Hindi, never hearing impaired
 pub const SDH_FLAGS: &[&str] = &["sdh", "cc"];
 
 static ISO3: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
@@ -251,8 +251,7 @@ pub fn merge_tag_files(table: &mut Vec<(String, String)>, folder: &str) -> Vec<S
 }
 
 // ------------------------------------------------------------ languages
-static BRACKET_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\[([A-Za-z]+)\]"));
-static FLAG_BRACKET_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)\[(?:{})\]", FLAG_WORDS.join("|"))));
+static BRACKET_INNER_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\[([^\]]*)\]"));
 static DUP_SUFFIX_RE: LazyLock<Regex> = LazyLock::new(|| re(r"-\d{1,2}$"));
 
 pub fn parse_lang(stem: &str) -> (String, BTreeSet<String>) {
@@ -263,13 +262,18 @@ pub fn parse_lang(stem: &str) -> (String, BTreeSet<String>) {
         if FLAG_WORDS.contains(&l.as_str()) { flags.insert(l); toks.pop(); } else { break; }
     }
     let last_tok = toks[toks.len() - 1];
-    let mut last = last_tok.rsplit('_').next().unwrap_or(last_tok).to_string();     // ..._track3_[eng] -> [eng]
-    for c in BRACKET_RE.captures_iter(&last) {
-        let w = c[1].to_lowercase();
-        if FLAG_WORDS.contains(&w.as_str()) { flags.insert(w); }
+    // "es-419[es-419_dub]", "_track3_[en][sdh]", "en-US[forced]": the text before the brackets, then what is inside them
+    let (head, rest) = last_tok.split_at(last_tok.find('[').unwrap_or(last_tok.len()));
+    let mut in_brackets: Option<String> = None;
+    for c in BRACKET_INNER_RE.captures_iter(rest) {
+        for w in c[1].split(['_', ' ', ',']).filter(|w| !w.is_empty()) {
+            let l = w.to_lowercase();
+            if FLAG_WORDS.contains(&l.as_str()) { flags.insert(l); }
+            else if in_brackets.is_none() && LANG_TAG_RE.is_match(w) { in_brackets = Some(w.to_string()); }
+        }
     }
-    last = FLAG_BRACKET_RE.replace_all(&last, "").to_string();
-    last = last.trim_matches(['[', ']', '(', ')', ' ']).to_string();
+    let head = head.rsplit('_').next().unwrap_or(head).trim_matches(['(', ')', ' ']);   // ..._track3_ -> ""
+    let mut last = if LANG_TAG_RE.is_match(&DUP_SUFFIX_RE.replace(head, "")) { head.to_string() } else { in_brackets.unwrap_or_else(|| head.to_string()) };
     last = DUP_SUFFIX_RE.replace(&last, "").to_string();                            // duplicate suffix "-1" (keeps es-419)
     if !LANG_TAG_RE.is_match(&last) { return ("und".into(), flags); }
     let mut parts: Vec<String> = last.split('-').map(|s| s.to_string()).collect();
@@ -670,6 +674,7 @@ impl Sub {
     }
     pub fn is_sdh(&self) -> bool { SDH_FLAGS.iter().any(|f| self.flags.contains(*f) || self.auto.contains(*f)) }
     pub fn is_forced(&self) -> bool { self.flags.contains("forced") || self.auto.contains("forced") }
+    pub fn is_dub(&self) -> bool { self.flags.contains("dub") }
     pub fn variant(&self) -> String {
         let mut s = self.tag.clone() + if self.pgs { "  [PGS]" } else { "" };
         for f in &self.flags { s += &format!("  [{}]", f.to_uppercase()); }
@@ -738,6 +743,13 @@ mod tests {
         assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track3_[en][sdh].srt"), x("en", "sdh"));
         assert_eq!(p("Show.2026.iT.WEB.hi.srt"), x("hi", ""));
         assert_eq!(p("Show.2026.iT.WEB.en.sdh.srt"), x("en", "sdh"));
+        assert_eq!(p("In.Waves.2026.NF.WEB.es-419[es-419_dub].srt"), x("es-419", "dub"));
+        assert_eq!(p("In.Waves.2026.NF.WEB.ja[ja_dub].srt"), x("ja", "dub"));
+        assert_eq!(p("In.Waves.2026.NF.WEB.en-US[forced].srt"), x("en-US", "forced"));
+        assert_eq!(p("In.Waves.2026.NF.WEB.fr-FR-1.srt"), x("fr-FR", ""));
+        assert_eq!(p("Film-X_track6_[eng].srt"), x("eng", ""));
+        assert_eq!(p("Film-X_track7_[zh-Hant].srt"), x("zh-Hant", ""));
+        assert_eq!(p("Film.2026.srt"), x("und", ""));
     }
 
     #[test]

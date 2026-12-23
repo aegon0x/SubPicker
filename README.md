@@ -88,6 +88,7 @@ Every subtitle in the current folder, grouped by language, one row per file.
   - A track is treated as forced when it has fewer than 20 % of the median line count in that folder.
   - For PGS (`.sup`) image subtitles, the forced flag stored in the file is used.
 - When a file name has no language, SubPicker detects it from the subtitle text and shows it in blue on both pages, so you can check it. It knows about 70 languages, including Simplified and Traditional Chinese and Malay versus Indonesian, but not regions such as `pt-BR` or `fr-CA`. A short or mixed file stays Unknown. Set the right code in the LANG CODE column if a guess is wrong. In a file name, `hi` always means Hindi.
+- Netflix subtitles for the dubbed audio, such as `es-419[es-419_dub].srt`, are read as their language with a **DUB** mark. They get the track name *Dubbed* and aren't ticked by **Auto-select**; tick them by hand if you need them.
 - Add more with **Add subtitle files…**, **From MKV…**, or by dropping `.srt`, `.ass`, `.ssa`, `.vtt` or `.sup` files, folders or an MKV onto the window.
 - **Open folder / MKS…** opens either one. Pick an `.mks` to load just its subtitle tracks (they are extracted once into a folder named after it), or choose a folder to load only that folder's own subtitle files. Dropping an `.mks` on the window works too.
 - Paths longer than 260 characters work everywhere, including in MKVToolNix, 7-Zip, alass and ffsubsync.
