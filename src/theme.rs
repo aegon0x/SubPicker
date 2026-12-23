@@ -55,6 +55,8 @@ pub fn theme_key() -> &'static str { pal().key }
 #[allow(non_snake_case)] #[inline] pub fn ERR() -> Color32 { pal().err }
 #[allow(non_snake_case)] #[inline] pub fn SYNC() -> Color32 { pal().sync }
 #[allow(non_snake_case)] #[inline] pub fn SHIFT() -> Color32 { pal().shift }
+/// A language detected from the subtitle text
+#[allow(non_snake_case)] #[inline] pub fn AUTO() -> Color32 { pal().sync }
 #[allow(non_snake_case)] #[inline] pub fn EDIT() -> Color32 { pal().edit }
 
 

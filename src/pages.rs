@@ -233,7 +233,8 @@ impl App {
                     let fg = if on { th::FG() } else { th::OFF_FG() };
                     th::paint_box(ui, Pos2::new(cells[0].left() + 54.0, cy), if on { "on" } else { "off" });
                     th::cell_text(ui, tr(cells[1]), &s.provider, th::base(), fg, false);
-                    th::cell_text(ui, tr(cells[2]), &s.variant(), th::base(), fg, false);
+                    th::cell_text(ui, tr(cells[2]), &s.variant(), th::base(), if s.lang_auto && on { th::AUTO() } else { fg }, false);
+                    if s.lang_auto && resp.hovered() { egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("auto_lang"), |ui| { ui.label("Language detected from the subtitle text"); }); }
                     th::cell_text(ui, tr(cells[3]), &if s.cues > 0 { s.cues.to_string() } else { "—".into() }, th::base(), fg, true);
                     th::cell_text(ui, tr(cells[4]), &core::kb(s.size), th::base(), fg, true);
                     let rel = if s.path.to_lowercase().starts_with(&folder.to_lowercase()) { s.path[folder.len()..].trim_start_matches('\\').to_string() } else { s.path.clone() };
@@ -452,8 +453,12 @@ impl App {
                         let txt = th::fit(ui, &val, &th::small_bold(), cb.width() - 30.0);
                         let tw = th::text_width(ui, &txt, &th::small_bold()) + 16.0;
                         let pr = Rect::from_min_size(Pos2::new(cb.left() + 10.0, cb.top() + 7.0), Vec2::new(tw, cb.height() - 14.0));
-                        p.rect(pr, CornerRadius::same(9), th::PILL_BG(), if ch { Stroke::new(1.0, th::EDIT()) } else { Stroke::NONE }, StrokeKind::Inside);
-                        p.text(pr.center(), Align2::CENTER_CENTER, txt, th::small_bold(), if ch { th::EDIT() } else { th::PILL_FG() });
+                        let auto = !ch && t.sub.lang_auto;          // detected from the text: own colour until the user sets it
+                        p.rect(pr, CornerRadius::same(9), th::PILL_BG(), if ch { Stroke::new(1.0, th::EDIT()) } else if auto { Stroke::new(1.0, th::AUTO()) } else { Stroke::NONE }, StrokeKind::Inside);
+                        p.text(pr.center(), Align2::CENTER_CENTER, txt, th::small_bold(), if ch { th::EDIT() } else if auto { th::AUTO() } else { th::PILL_FG() });
+                        if auto && resp.hovered() && pointer.map(|q| cb.contains(q)).unwrap_or(false) {
+                            egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("auto_lang"), |ui| { ui.label("Language detected from the subtitle text"); });
+                        }
                     }
                     "field" => {
                         let x1 = cb.left() + 5.0;
@@ -494,7 +499,7 @@ impl App {
                         }
                     }
                     _ => {
-                        let col = if c.0 == "file" && !t.synced.is_empty() { th::SYNC() } else if c.3 == "muted" { th::MUTED() } else { th::FG() };
+                        let col = if c.0 == "file" && !t.synced.is_empty() { th::SYNC() } else if c.0 == "lname" && t.sub.lang_auto && !ov.map(|o| o.has("lang")).unwrap_or(false) { th::AUTO() } else if c.3 == "muted" { th::MUTED() } else { th::FG() };
                         th::cell_text(ui, cb.shrink2(Vec2::new(10.0, 0.0)), &val, th::base(), col, false);
                     }
                 }

@@ -35,8 +35,8 @@ pub fn provider_set(code_lower: &str, name: &str) {
 
 pub const DEFAULT_PRIORITY: &[&str] = &["iTunes", "Blu-ray", "MEGOGO", "Netflix", "Amazon", "Disney+", "Apple TV+", "Max",
     "HBO Max", "Viaplay", "CGO", "Movistar+"];
-pub const FLAG_WORDS: &[&str] = &["sdh", "cc", "hi", "forced", "full", "signs"];
-pub const SDH_FLAGS: &[&str] = &["sdh", "cc", "hi"];
+pub const FLAG_WORDS: &[&str] = &["sdh", "cc", "forced", "full", "signs"];       // "hi" is Hindi, never hearing impaired
+pub const SDH_FLAGS: &[&str] = &["sdh", "cc"];
 
 static ISO3: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
     [("eng","en"),("fre","fr"),("fra","fr"),("ger","de"),("deu","de"),("spa","es"),("ita","it"),
@@ -260,15 +260,15 @@ pub fn parse_lang(stem: &str) -> (String, BTreeSet<String>) {
     let mut toks: Vec<&str> = stem.split('.').collect();
     while toks.len() > 1 {
         let l = toks[toks.len() - 1].to_lowercase();
-        if FLAG_WORDS.contains(&l.as_str()) && l != "hi" { flags.insert(l); toks.pop(); } else { break; }   // bare ".hi" = Hindi
+        if FLAG_WORDS.contains(&l.as_str()) { flags.insert(l); toks.pop(); } else { break; }
     }
     let last_tok = toks[toks.len() - 1];
     let mut last = last_tok.rsplit('_').next().unwrap_or(last_tok).to_string();     // ..._track3_[eng] -> [eng]
-    // [hi] is Hindi when no other language is named (..._track18_[hi]); next to one it means hearing impaired ([en][hi])
-    let words: Vec<String> = BRACKET_RE.captures_iter(&last).map(|c| c[1].to_lowercase()).collect();
-    let hindi = words.iter().any(|w| w == "hi") && words.iter().all(|w| FLAG_WORDS.contains(&w.as_str()));
-    for w in words { if FLAG_WORDS.contains(&w.as_str()) && !(hindi && w == "hi") { flags.insert(w); } }
-    last = FLAG_BRACKET_RE.replace_all(&last, |c: &regex::Captures| if hindi && c[0].eq_ignore_ascii_case("[hi]") { c[0].to_string() } else { String::new() }).to_string();
+    for c in BRACKET_RE.captures_iter(&last) {
+        let w = c[1].to_lowercase();
+        if FLAG_WORDS.contains(&w.as_str()) { flags.insert(w); }
+    }
+    last = FLAG_BRACKET_RE.replace_all(&last, "").to_string();
     last = last.trim_matches(['[', ']', '(', ')', ' ']).to_string();
     last = DUP_SUFFIX_RE.replace(&last, "").to_string();                            // duplicate suffix "-1" (keeps es-419)
     if !LANG_TAG_RE.is_match(&last) { return ("und".into(), flags); }
@@ -377,9 +377,17 @@ static SRT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| re(r"<[^>]*>|\{\\[^}]*\}")
 static BLOCK_SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\n\s*\n"));
 
 /// (cue count, share of cues that look like SDH). PGS: events counted, SDH unknown.
+/// Cue count and share of SDH-looking cues
 pub fn analyse(path: &str) -> (i64, f64) {
     if has_ext(path, &[".sup"]) { return (pgs_info(path).0, 0.0); }
-    let Ok(data) = read_text(path) else { return (0, 0.0) };
+    let texts = cue_texts(path);
+    let n = texts.len();
+    (n as i64, if n > 0 { texts.iter().filter(|t| looks_sdh(t)).count() as f64 / n as f64 } else { 0.0 })
+}
+
+/// The text of every cue of an .srt / .ass / .ssa / .vtt file
+pub fn cue_texts(path: &str) -> Vec<String> {
+    let Ok(data) = read_text(path) else { return vec![] };
     let mut texts: Vec<String> = vec![];
     if has_ext(path, &[".ass", ".ssa"]) {
         for ln in data.split("\r\n").flat_map(|x| x.split('\n')).flat_map(|x| x.split('\r')) {
@@ -397,8 +405,44 @@ pub fn analyse(path: &str) -> (i64, f64) {
             texts.push(SRT_TAG_RE.replace_all(body, "").to_string());
         }
     }
-    let n = texts.len();
-    (n as i64, if n > 0 { texts.iter().filter(|t| looks_sdh(t)).count() as f64 / n as f64 } else { 0.0 })
+    texts
+}
+
+static SOUND_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\[[^\]]*\]|\([^)]*\)|♪|^\s*-\s*|[A-Z][A-Z .']+:"));
+
+/// Language of a subtitle from its text, when the guess is reliable: "hi", "zh-Hans", ...
+pub fn detect_lang(texts: &[String]) -> Option<String> {
+    let mut text = String::new();
+    for t in texts { let t = SOUND_RE.replace_all(t, " "); text.push_str(t.trim()); text.push('\n'); if text.len() > 20_000 { break; } }
+    if text.chars().filter(|c| c.is_alphabetic()).map(|c| if c as u32 >= 0x2E80 { 3 } else { 1 }).sum::<usize>() < 150 { return None; }       // CJK: one character carries a word
+    let info = whatlang::detect(&text)?;
+    if !info.is_reliable() { return None; }
+    use whatlang::Lang::*;
+    let code = match info.lang() {
+        Eng => "en", Rus => "ru", Spa => "es", Por => "pt", Ita => "it", Ben => "bn", Fra => "fr", Deu => "de", Ukr => "uk", Kat => "ka",
+        Ara => "ar", Hin => "hi", Jpn => "ja", Heb => "he", Yid => "yi", Pol => "pl", Amh => "am", Jav => "jv", Kor => "ko", Nob => "no",
+        Dan => "da", Swe => "sv", Fin => "fi", Tur => "tr", Nld => "nl", Hun => "hu", Ces => "cs", Ell => "el", Bul => "bg", Bel => "be",
+        Mar => "mr", Kan => "kn", Ron => "ro", Slv => "sl", Hrv => "hr", Srp => "sr", Mkd => "mk", Lit => "lt", Lav => "lv", Est => "et",
+        Tam => "ta", Vie => "vi", Urd => "ur", Tha => "th", Guj => "gu", Uzb => "uz", Pan => "pa", Aze => "az", Tel => "te",
+        Ind => {
+            // Malay reads as Indonesian: tell them apart by words only one of them uses
+            let words: Vec<String> = text.to_lowercase().split(|c: char| !c.is_alphabetic()).map(|w| w.to_string()).collect();
+            let n = |set: &[&str]| words.iter().filter(|w| set.contains(&w.as_str())).count();
+            let ms = n(&["boleh", "mahu", "kerana", "sahaja", "awak", "beritahu", "bagaimanapun", "betul", "kenapa", "faham", "cakap", "nak", "tak"]);
+            let id = n(&["bisa", "mau", "karena", "saja", "kamu", "bilang", "nggak", "enggak", "gimana", "benar", "mengerti", "ngomong", "banget"]);
+            if ms > id { "ms" } else { "id" }
+        }
+        Pes => "fa", Mal => "ml", Ori => "or", Mya => "my", Nep => "ne", Sin => "si", Khm => "km", Tuk => "tk", Aka => "ak", Zul => "zu",
+        Sna => "sn", Afr => "af", Lat => "la", Slk => "sk", Cat => "ca", Tgl => "fil", Hye => "hy", Epo => "eo",
+        Cmn => {
+            // Simplified or Traditional: count characters that exist in only one of them
+            let (s, t) = ("这们个来时会为国对过还没说话么后见门问长车东专业书", "這們個來時會為國對過還沒說話麼後見門問長車東專業書");
+            let n = |set: &str| text.chars().filter(|c| set.contains(*c)).count();
+            return Some(if n(t) > n(s) { "zh-Hant" } else { "zh-Hans" }.into());
+        }
+        _ => return None,
+    };
+    Some(code.into())
 }
 
 static ASS_TIME_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(\d+):(\d{2}):(\d{2})\.(\d{2})"));
@@ -583,6 +627,7 @@ pub struct Sub {
     pub pgs: bool,
     pub cues: i64,
     pub sdh_ratio: f64,
+    pub lang_auto: bool,        // the language comes from the subtitle text, not the file name
 }
 
 impl Sub {
@@ -597,13 +642,25 @@ impl Sub {
         let region = tag.find('-').map(|i| tag[i + 1..].to_string()).unwrap_or_default();
         let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         let pgs = has_ext(path, &[".sup"]);
-        let mut s = Sub { path: path.to_string(), name, provider, tag, base, region, flags, auto: BTreeSet::new(), size, pgs, cues: 0, sdh_ratio: 0.0 };
+        let mut s = Sub { path: path.to_string(), name, provider, tag, base, region, flags, auto: BTreeSet::new(), size, pgs, cues: 0, sdh_ratio: 0.0, lang_auto: false };
         if pgs {
             let (ev, share) = pgs_info(path);
             s.cues = ev;
             if !s.flags.contains("forced") && s.cues > 0 && share >= 0.9 { s.auto.insert("forced".into()); }   // PGS forced flag
         } else {
-            (s.cues, s.sdh_ratio) = analyse(path);
+            let texts = cue_texts(path);
+            let n = texts.len();
+            s.cues = n as i64;
+            s.sdh_ratio = if n > 0 { texts.iter().filter(|t| looks_sdh(t)).count() as f64 / n as f64 } else { 0.0 };
+            // no language in the name: guess it from the text (shown in its own colour, so the user can check it)
+            if s.tag == "und" {
+                if let Some(t) = detect_lang(&texts) {
+                    s.base = t.split('-').next().unwrap_or("").to_string();
+                    s.region = t.find('-').map(|i| t[i + 1..].to_string()).unwrap_or_default();
+                    s.tag = t;
+                    s.lang_auto = true;
+                }
+            }
         }
         let has_sdh_flag = SDH_FLAGS.iter().any(|f| s.flags.contains(*f));
         if !has_sdh_flag && !s.flags.contains("forced") && s.sdh_ratio >= SDH_THRESHOLD && s.sdh_ratio * s.cues as f64 >= SDH_MIN_CUES {
@@ -673,15 +730,26 @@ mod tests {
     }
 
     #[test]
-    fn hi_in_brackets_is_hindi_unless_another_language_is_named() {
+    fn hi_is_hindi() {
         let p = |n: &str| { let (t, f) = parse_lang(&stem(n)); (t, f.into_iter().collect::<Vec<_>>().join(",")) };
         let x = |t: &str, f: &str| (t.to_string(), f.to_string());
         assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track18_[hi].srt"), x("hi", ""));
         assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track18_[hi][sdh].srt"), x("hi", "sdh"));
-        assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track3_[en][hi].srt"), x("en", "hi"));
         assert_eq!(p("Show.S02E02.1080p.BluRay.REMUX-BTBN_track3_[en][sdh].srt"), x("en", "sdh"));
         assert_eq!(p("Show.2026.iT.WEB.hi.srt"), x("hi", ""));
         assert_eq!(p("Show.2026.iT.WEB.en.sdh.srt"), x("en", "sdh"));
+    }
+
+    #[test]
+    fn language_is_detected_from_the_text() {
+        let lines = |s: &str| s.split('|').map(|x| x.to_string()).collect::<Vec<_>>();
+        let hi = lines("मैं इस बात की मंज़ूरी देती हूँ|कि आगे और तीन सालों के लिए नाइट आउल यूनिट बरकरार रहेगा।|इसका नाम याको ब्राउवर है।|उसे कैसे जानते हो?|पिछली ज़िंदगी से।|तीन दिनों में हम वहाँ पहुँच जाएँगे और फिर देखेंगे कि क्या होता है।|मुझे नहीं पता कि वह कहाँ है।");
+        assert_eq!(detect_lang(&hi).as_deref(), Some("hi"));
+        let en = lines("[door creaks]|I approve the extension of the Night Owl unit for another three years.|His name is Jaco Brouwer.|- How do you know him?|- From a previous life.|We will be there in three days, and then we will see what happens next.");
+        assert_eq!(detect_lang(&en).as_deref(), Some("en"));
+        let hant = lines("我們這個時候還沒說過話。|你為什麼來這裡？|他們會在國外見面。|這是對的，我們走吧。|門後面有一個人在等你。|我們明天再說這件事吧。|他說他會在車站等我們。");
+        assert_eq!(detect_lang(&hant).as_deref(), Some("zh-Hant"));
+        assert_eq!(detect_lang(&lines("Hi.|OK.")), None);
     }
 
     #[test]
